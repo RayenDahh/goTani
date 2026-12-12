@@ -1,0 +1,21 @@
+{
+  "endpoint": "POST /api/v1/lahan",
+  "request": {
+    "user_id": "uuid-petani-01",
+    "nama_petani": "Pak Budi",
+    "nama_lahan": "Sawah Blok Kidul",
+    "kecamatan": "Cigugur",
+    "kabupaten": "Kuningan",
+    "luas_lahan_m2": 5000,
+    "varietas_padi": "Ciherang",
+    "tanggal_mulai_tanam": "2026-11-06"
+  },
+  "response": {
+    "status": "success",
+    "message": "Data lahan berhasil disimpan dan jadwal awal otomatis dibuat.",
+    "data": {
+      "lahan_id": "uuid-lahan-01",
+      "estimasi_panen": "2027-02-19"
+    }
+  }
+}

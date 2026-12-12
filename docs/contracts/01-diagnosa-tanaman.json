@@ -1,0 +1,39 @@
+{
+  "endpoint": "POST /api/v1/diagnosa",
+  "request": {
+    "user_id": "uuid-petani-01",
+    "lahan_id": "uuid-lahan-01",
+    "image_url": "https://supabase.co/storage/v1/object/public/padi/sampel-01.jpg",
+    "fase_tanam": "Vegetatif (35 HST)",
+    "catatan_petani": "Daun menguning dari ujung dan menggulung"
+  },
+  "response": {
+    "status": "success",
+    "data": {
+      "diagnosa_id": "uuid-diag-99",
+      "hasil_deteksi": {
+        "nama_opt": "Hawar Daun Bakteri (Kresek)",
+        "kategori": "Penyakit Bakteri",
+        "tingkat_keyakinan": 0.89,
+        "status_kepercayaan": "tinggi",
+        "perlu_foto_ulang": false,
+        "pesan_foto_ulang": null
+      },
+      "analisis_cuaca": {
+        "lokasi": "Cigugur, Kuningan",
+        "kondisi_saat_ini": "Hujan Ringan, Kelembapan 87%",
+        "dampak_ke_tanaman": "Kelembapan tinggi mempercepat penyebaran bakteri melalui percikan air hujan."
+      },
+      "rekomendasi_pht": [
+        "Keringkan lahan secara berkala (sistem intermitten) selama 3-4 hari.",
+        "Tunda pemupukan Urea (Nitrogen) karena membuat daun lunak dan rentan infeksi.",
+        "Jika serangan meluas, konsultasikan penggunaan bakterisida berbahan aktif tembaga dengan PPL setempat."
+      ],
+      "saran_jadwal_baru": {
+        "judul_tugas": "Keringkan saluran irigasi & pantau ulang bercak daun",
+        "tanggal_disarankan": "2026-12-14",
+        "prioritas": "tinggi"
+      }
+    }
+  }
+}

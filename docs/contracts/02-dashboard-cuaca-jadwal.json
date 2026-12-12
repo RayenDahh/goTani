@@ -1,0 +1,38 @@
+{
+  "endpoint": "GET /api/v1/dashboard?lahan_id=uuid-lahan-01",
+  "response": {
+    "status": "success",
+    "data": {
+      "info_lahan": {
+        "nama_lahan": "Sawah Blok Kidul",
+        "komoditas": "Padi Ciherang",
+        "luas_hektar": 0.5,
+        "tanggal_tanam": "2026-11-06",
+        "usia_tanaman_hst": 35,
+        "fase_saat_ini": "Vegetatif Maksimum"
+      },
+      "cuaca_hari_ini": {
+        "suhu_celcius": 26,
+        "kondisi": "Berawan tebal, potensi hujan sore",
+        "kelembapan_persen": 82,
+        "peringatan_ai": "Tunda penyemprotan pupuk daun atau pestisida sore ini karena berpotensi tercuci hujan."
+      },
+      "jadwal_mendatang": [
+        {
+          "jadwal_id": "uuid-jdw-01",
+          "tanggal": "2026-12-12",
+          "aktivitas": "Pemupukan Susulan II (NPK Phonska)",
+          "sumber": "Rekomendasi Fase Tanam",
+          "status_selesai": false
+        },
+        {
+          "jadwal_id": "uuid-jdw-02",
+          "tanggal": "2026-12-14",
+          "aktivitas": "Cek ulang gejala Hawar Daun Bakteri",
+          "sumber": "Hasil Diagnosa AI",
+          "status_selesai": false
+        }
+      ]
+    }
+  }
+}

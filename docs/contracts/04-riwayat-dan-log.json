@@ -1,0 +1,26 @@
+{
+  "endpoint": "GET /api/v1/riwayat?lahan_id=uuid-lahan-01",
+  "response": {
+    "status": "success",
+    "data": {
+      "riwayat_diagnosa": [
+        {
+          "tanggal": "2026-12-11",
+          "penyakit": "Hawar Daun Bakteri (Kresek)",
+          "keyakinan": 0.89,
+          "thumbnail_url": "https://supabase.co/storage/v1/object/public/padi/sampel-01.jpg",
+          "status_penanganan": "Dalam pemantauan"
+        }
+      ],
+      "catatan_pupuk_aktivitas": [
+        {
+          "log_id": "uuid-log-01",
+          "tanggal": "2026-11-20",
+          "jenis_aktivitas": "Pemupukan Dasar (14 HST)",
+          "detail": "Urea 50 kg + SP-36 25 kg",
+          "catatan": "Kondisi air sawah macak-macak"
+        }
+      ]
+    }
+  }
+}
