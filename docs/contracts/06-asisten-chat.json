@@ -1,0 +1,67 @@
+{
+  "_meta": {
+    "versi": "1.1",
+    "deskripsi": "Tanya jawab dengan asisten digital (survei no. 10). Asisten boleh mengusulkan jadwal, tetapi jadwal baru tersimpan setelah petani menerima (lihat 05-jadwal).",
+    "pemilik": "Backend (endpoint), AI Engineer (balasan)",
+    "rujukan": "00-konvensi-dan-enum.json"
+  },
+  "endpoints": [
+    {
+      "endpoint": "POST /api/v1/asisten/chat",
+      "request": {
+        "lahan_id": "uuid-lahan-01",
+        "percakapan_id": null,
+        "pesan": "Besok boleh pupuk tidak? Katanya hujan.",
+        "image_url": null
+      },
+      "catatan_request": [
+        "percakapan_id null untuk percakapan baru, lalu diisi dari respons sebelumnya.",
+        "image_url opsional. Jika ada foto tanaman, agen dapat memanggil deteksi_gambar."
+      ],
+      "response": {
+        "status": "success",
+        "data": {
+          "percakapan_id": "uuid-chat-01",
+          "balasan": {
+            "teks": "Besok pagi diperkirakan hujan ringan. Sebaiknya tunda pemupukan sampai Senin 14 Desember, saat cuaca lebih cerah.",
+            "tingkat_keyakinan": null,
+            "rujuk_penyuluh": false,
+            "aksi_disarankan": [
+              {
+                "tipe": "buat_jadwal",
+                "data": {
+                  "tanggal": "2026-12-14",
+                  "aktivitas": "Pemupukan Susulan II (NPK Phonska)",
+                  "jenis_aktivitas": "pemupukan",
+                  "prioritas": "sedang"
+                }
+              }
+            ]
+          },
+          "disclaimer": "Jawaban ini bantuan AI dan bukan pengganti penyuluh."
+        }
+      },
+      "catatan": [
+        "aksi_disarankan[].tipe saat ini: buat_jadwal. Frontend menampilkan tombol Terima, lalu memanggil POST /api/v1/jadwal."
+      ],
+      "response_error": [
+        {
+          "status": "error",
+          "error": {
+            "code": "AI_UNAVAILABLE",
+            "message": "Asisten sedang sibuk. Coba lagi sebentar.",
+            "detail": null
+          }
+        },
+        {
+          "status": "error",
+          "error": {
+            "code": "LAHAN_NOT_FOUND",
+            "message": "Data lahan tidak ditemukan.",
+            "detail": null
+          }
+        }
+      ]
+    }
+  ]
+}

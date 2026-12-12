@@ -1,0 +1,77 @@
+{
+  "_meta": {
+    "versi": "1.1",
+    "deskripsi": "Membuat jadwal (termasuk menerima saran_jadwal_baru dari diagnosa) dan menandai selesai.",
+    "pemilik": "Backend",
+    "rujukan": "00-konvensi-dan-enum.json"
+  },
+  "endpoints": [
+    {
+      "endpoint": "POST /api/v1/jadwal",
+      "request": {
+        "lahan_id": "uuid-lahan-01",
+        "tanggal": "2026-12-14",
+        "aktivitas": "Keringkan saluran irigasi dan pantau ulang bercak daun",
+        "jenis_aktivitas": "pengairan",
+        "sumber": "diagnosa_ai",
+        "prioritas": "tinggi",
+        "diagnosa_id": "uuid-diag-99"
+      },
+      "catatan_request": [
+        "diagnosa_id opsional, diisi jika jadwal berasal dari saran diagnosa."
+      ],
+      "response": {
+        "status": "success",
+        "data": {
+          "jadwal_id": "uuid-jdw-03"
+        }
+      },
+      "response_error": [
+        {
+          "status": "error",
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Data jadwal belum lengkap.",
+            "detail": null
+          }
+        },
+        {
+          "status": "error",
+          "error": {
+            "code": "LAHAN_NOT_FOUND",
+            "message": "Data lahan tidak ditemukan.",
+            "detail": null
+          }
+        }
+      ]
+    },
+    {
+      "endpoint": "PATCH /api/v1/jadwal/{jadwal_id}",
+      "request": {
+        "status_selesai": true,
+        "tanggal": null,
+        "catatan": "Sudah dikerjakan pagi hari"
+      },
+      "catatan_request": [
+        "Semua field opsional. Hanya field yang dikirim yang diubah."
+      ],
+      "response": {
+        "status": "success",
+        "data": {
+          "jadwal_id": "uuid-jdw-01",
+          "status_selesai": true
+        }
+      },
+      "response_error": [
+        {
+          "status": "error",
+          "error": {
+            "code": "JADWAL_NOT_FOUND",
+            "message": "Jadwal tidak ditemukan.",
+            "detail": null
+          }
+        }
+      ]
+    }
+  ]
+}

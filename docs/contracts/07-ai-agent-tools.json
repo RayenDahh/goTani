@@ -1,0 +1,470 @@
+{
+  "_meta": {
+    "versi": "1.1",
+    "deskripsi": "Kontrak internal backend dan ai-agent. Bukan untuk frontend.",
+    "pemilik": "AI Engineer dan Backend Engineer (disetujui Project Lead)",
+    "keputusan_desain": [
+      "Agen bersifat stateless: agen TIDAK menulis ke database. Backend yang menyimpan diagnosa, jadwal, dan log.",
+      "Backend memegang akses BMKG (dengan cache). Agen mengambil cuaca lewat endpoint internal backend.",
+      "Model visi awal: Gemini (multimodal) lewat tool deteksi_gambar. Boleh diganti model lain tanpa mengubah kontrak.",
+      "Skema tool memakai JSON Schema. Sesuaikan nama kunci dengan SDK Gemini (function declarations)."
+    ],
+    "rujukan": "00-konvensi-dan-enum.json"
+  },
+  "endpoints_agent": [
+    {
+      "endpoint": "POST {AI_AGENT_URL}/agent/diagnosa",
+      "deskripsi": "Dipanggil backend oleh POST /api/v1/diagnosa.",
+      "request": {
+        "konteks_lahan": {
+          "lahan_id": "uuid-lahan-01",
+          "komoditas": "padi",
+          "varietas": "Ciherang",
+          "fase_tanam": "vegetatif",
+          "usia_hst": 36,
+          "lokasi_nama": "Kuningan, Kuningan",
+          "kode_adm4": "32.08.09.1002"
+        },
+        "image_url": "https://<project>.supabase.co/storage/v1/object/sign/padi/sampel-01.jpg?token=...",
+        "catatan_petani": "Daun menguning dari ujung dan menggulung"
+      },
+      "response": {
+        "status": "success",
+        "data": {
+          "hasil_deteksi": {
+            "nama_opt": "Hawar Daun Bakteri (Kresek)",
+            "opt_id": "hawar_daun_bakteri",
+            "kategori": "penyakit_bakteri",
+            "tingkat_keyakinan": 0.89,
+            "status_keyakinan": "tinggi",
+            "perlu_foto_ulang": false,
+            "pesan_foto_ulang": null,
+            "rujuk_penyuluh": false,
+            "alasan_rujukan": null
+          },
+          "analisis_cuaca": {
+            "lokasi": "Kuningan, Kuningan",
+            "kondisi": "Hujan Ringan",
+            "suhu_celcius": 25,
+            "kelembapan_persen": 86,
+            "curah_hujan_mm": 2.8,
+            "sumber": "BMKG",
+            "diperbarui_pada": "2026-12-12T13:00:00+07:00",
+            "dampak_ke_tanaman": "Kelembapan tinggi mempercepat penyebaran bakteri melalui percikan air hujan."
+          },
+          "rekomendasi_pht": [
+            "Keringkan lahan secara berkala (sistem intermitten) selama 3-4 hari."
+          ],
+          "saran_jadwal_baru": {
+            "judul_tugas": "Keringkan saluran irigasi dan pantau ulang bercak daun",
+            "tanggal_disarankan": "2026-12-14",
+            "prioritas": "tinggi"
+          },
+          "jejak_tool": [
+            {
+              "tool": "deteksi_gambar",
+              "status": "ok",
+              "durasi_ms": 2100
+            },
+            {
+              "tool": "cek_cuaca",
+              "status": "ok",
+              "durasi_ms": 300
+            },
+            {
+              "tool": "cari_pengetahuan",
+              "status": "ok",
+              "durasi_ms": 150
+            }
+          ]
+        }
+      },
+      "catatan": "Bentuk data sama dengan 01 (tanpa diagnosa_id, tanggal, disclaimer). Backend melengkapi dan menyimpan."
+    },
+    {
+      "endpoint": "POST {AI_AGENT_URL}/agent/chat",
+      "deskripsi": "Dipanggil backend oleh POST /api/v1/asisten/chat.",
+      "request": {
+        "konteks_lahan": {
+          "lahan_id": "uuid-lahan-01",
+          "komoditas": "padi",
+          "varietas": "Ciherang",
+          "fase_tanam": "vegetatif",
+          "usia_hst": 36,
+          "lokasi_nama": "Kuningan, Kuningan",
+          "kode_adm4": "32.08.09.1002"
+        },
+        "riwayat_percakapan": [
+          {
+            "peran": "petani",
+            "teks": "Besok boleh pupuk tidak?"
+          }
+        ],
+        "pesan": "Besok boleh pupuk tidak? Katanya hujan.",
+        "image_url": null
+      },
+      "response": {
+        "status": "success",
+        "data": {
+          "balasan": {
+            "teks": "Sebaiknya tunda pemupukan sampai cuaca cerah.",
+            "tingkat_keyakinan": null,
+            "rujuk_penyuluh": false,
+            "aksi_disarankan": [
+              {
+                "tipe": "buat_jadwal",
+                "data": {
+                  "tanggal": "2026-12-14",
+                  "aktivitas": "Pemupukan Susulan II",
+                  "jenis_aktivitas": "pemupukan",
+                  "prioritas": "sedang"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "endpoints_internal_backend": [
+    {
+      "endpoint": "GET /internal/v1/cuaca?kode_adm4=32.08.09.1002&hari=3",
+      "deskripsi": "Cuaca dari BMKG (cache). Dipakai tool cek_cuaca.",
+      "response": {
+        "status": "success",
+        "data": {
+          "lokasi": "Kuningan, Kuningan",
+          "saat_ini": {
+            "kondisi": "Hujan Ringan",
+            "suhu_celcius": 25,
+            "kelembapan_persen": 86,
+            "curah_hujan_mm": 2.8
+          },
+          "prakiraan": [
+            {
+              "tanggal": "2026-12-13",
+              "kondisi": "Hujan Ringan",
+              "suhu_min_celcius": 22,
+              "suhu_max_celcius": 27,
+              "curah_hujan_mm": 10.7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "endpoint": "GET /internal/v1/lahan/{lahan_id}/riwayat?limit=5",
+      "deskripsi": "Riwayat singkat untuk tool ambil_riwayat_lahan.",
+      "response": {
+        "status": "success",
+        "data": {
+          "riwayat_diagnosa": [],
+          "aktivitas_terakhir": []
+        }
+      }
+    }
+  ],
+  "tools": [
+    {
+      "name": "deteksi_gambar",
+      "description": "Mengenali penyakit atau hama padi dari foto dan menilai kualitas foto.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string"
+          },
+          "fase_tanam": {
+            "type": "string",
+            "enum": [
+              "persemaian",
+              "vegetatif",
+              "primordia",
+              "bunting",
+              "berbunga",
+              "pengisian_bulir",
+              "pemasakan",
+              "panen"
+            ]
+          },
+          "catatan_petani": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "image_url"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "opt_id": {
+            "type": "string",
+            "enum": [
+              "sehat",
+              "blast",
+              "hawar_daun_bakteri",
+              "bercak_coklat",
+              "tungro",
+              "wereng_coklat",
+              "penggerek_batang",
+              "keong_mas",
+              "tidak_dikenali"
+            ]
+          },
+          "nama_opt": {
+            "type": "string"
+          },
+          "kategori": {
+            "type": "string"
+          },
+          "tingkat_keyakinan": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "alternatif": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "opt_id": {
+                  "type": "string"
+                },
+                "nama_opt": {
+                  "type": "string"
+                },
+                "tingkat_keyakinan": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "kualitas_foto": {
+            "type": "string",
+            "enum": [
+              "baik",
+              "kurang",
+              "buruk"
+            ]
+          },
+          "perlu_foto_ulang": {
+            "type": "boolean"
+          },
+          "pesan_foto_ulang": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "opt_id",
+          "nama_opt",
+          "kategori",
+          "tingkat_keyakinan",
+          "kualitas_foto",
+          "perlu_foto_ulang"
+        ]
+      }
+    },
+    {
+      "name": "cari_pengetahuan",
+      "description": "Mencari panduan pengendalian hama terpadu (PHT) dari basis pengetahuan (RAG).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "opt_id": {
+            "type": "string",
+            "enum": [
+              "sehat",
+              "blast",
+              "hawar_daun_bakteri",
+              "bercak_coklat",
+              "tungro",
+              "wereng_coklat",
+              "penggerek_batang",
+              "keong_mas",
+              "tidak_dikenali"
+            ]
+          },
+          "top_k": {
+            "type": "integer",
+            "default": 3
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "hasil": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "judul": {
+                  "type": "string"
+                },
+                "isi": {
+                  "type": "string"
+                },
+                "sumber": {
+                  "type": "string"
+                },
+                "skor": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "hasil"
+        ]
+      }
+    },
+    {
+      "name": "cek_cuaca",
+      "description": "Mengambil cuaca saat ini dan prakiraan beberapa hari untuk lokasi lahan.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "kode_adm4": {
+            "type": "string"
+          },
+          "hari": {
+            "type": "integer",
+            "default": 3
+          }
+        },
+        "required": [
+          "kode_adm4"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "lokasi": {
+            "type": "string"
+          },
+          "saat_ini": {
+            "type": "object"
+          },
+          "prakiraan": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "lokasi",
+          "saat_ini",
+          "prakiraan"
+        ]
+      }
+    },
+    {
+      "name": "ambil_riwayat_lahan",
+      "description": "Mengambil riwayat diagnosa dan aktivitas terakhir lahan untuk konteks.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "lahan_id": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 5
+          }
+        },
+        "required": [
+          "lahan_id"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "riwayat_diagnosa": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "aktivitas_terakhir": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "riwayat_diagnosa",
+          "aktivitas_terakhir"
+        ]
+      }
+    },
+    {
+      "name": "usulkan_jadwal",
+      "description": "Menyusun usulan jadwal terstruktur. TIDAK menyimpan ke database. Backend menyimpan setelah petani menerima.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "judul_tugas": {
+            "type": "string"
+          },
+          "tanggal_disarankan": {
+            "type": "string",
+            "format": "date"
+          },
+          "prioritas": {
+            "type": "string",
+            "enum": [
+              "rendah",
+              "sedang",
+              "tinggi"
+            ]
+          },
+          "alasan": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "judul_tugas",
+          "tanggal_disarankan",
+          "prioritas"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "judul_tugas": {
+            "type": "string"
+          },
+          "tanggal_disarankan": {
+            "type": "string"
+          },
+          "prioritas": {
+            "type": "string"
+          },
+          "tersimpan": {
+            "type": "boolean",
+            "const": false
+          }
+        },
+        "required": [
+          "judul_tugas",
+          "tanggal_disarankan",
+          "prioritas",
+          "tersimpan"
+        ]
+      }
+    }
+  ]
+}
