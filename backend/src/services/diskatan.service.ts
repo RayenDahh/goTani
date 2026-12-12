@@ -27,6 +27,7 @@ const SOURCE_URL =
     httpStatus: number;
     contentType: string;
     htmlSize: number;
+    rawDatasets: Record<DatasetName, JsonObject>;
     datasets: DiskatanDatasetPreview[];
     }
 
@@ -250,9 +251,11 @@ const SOURCE_URL =
     }
 
     const datasets: DiskatanDatasetPreview[] = [];
+    const rawDatasets = {} as Record<DatasetName, JsonObject>;
 
     for (const name of DATASET_NAMES) {
         const data = extractObject(html, name);
+        rawDatasets[name] = data;
 
         datasets.push({
             name,
@@ -268,6 +271,7 @@ const SOURCE_URL =
         httpStatus: response.status,
         contentType,
         htmlSize: html.length,
+        rawDatasets,
         datasets
     };
 }
