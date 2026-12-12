@@ -73,7 +73,7 @@ goTani/
 
 1. `cp .env.example .env`, lalu isi nilainya.
 2. Jalankan tiap modul sesuai README di foldernya (akan ditambahkan oleh pemilik modul):
-   - `backend/`: API di `http://localhost:8000`
+   - `backend/`: API di `http://localhost:4000`
    - `ai-agent/`: agen di `http://localhost:8001`
    - `frontend/`: UI di `http://localhost:5173`
 
