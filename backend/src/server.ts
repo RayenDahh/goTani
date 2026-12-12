@@ -1,6 +1,7 @@
 import "dotenv/config";
 import cors from "cors";
 import express from "express";
+import profilRoutes from "./routes/profil.routes.js";
 
 const app = express();
 
@@ -61,6 +62,8 @@ app.get("/api/v1/health/supabase", async (_req, res) => {
         });
     }
 });
+
+app.use("/api/v1/profil", profilRoutes);
 
 app.use((_req, res) => {
     res.status(404).json({
