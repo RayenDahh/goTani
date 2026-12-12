@@ -1,11 +1,39 @@
 {
   "_meta": {
-    "versi": "1.1",
-    "deskripsi": "Membuat jadwal (termasuk menerima saran_jadwal_baru dari diagnosa) dan menandai selesai.",
-    "pemilik": "Backend",
+    "versi": "1.2",
+    "deskripsi": "CRUD jadwal, termasuk menerima saran_jadwal_baru dari diagnosa/asisten.",
+    "pemilik": "Backend, Frontend",
     "rujukan": "00-konvensi-dan-enum.json"
   },
   "endpoints": [
+    {
+      "endpoint": "GET /api/v1/jadwal?lahan_id=uuid-lahan-01&dari=2026-12-01&sampai=2026-12-31&status=semua",
+      "deskripsi": "Daftar jadwal untuk layar Jadwal/kalender. Urut tanggal naik.",
+      "catatan_request": [
+        "lahan_id opsional (kosong = semua lahan pengguna).",
+        "dari dan sampai opsional (YYYY-MM-DD).",
+        "status: semua | belum | selesai (default semua)."
+      ],
+      "response": {
+        "status": "success",
+        "data": {
+          "jadwal": [
+            {
+              "jadwal_id": "uuid-jdw-01",
+              "lahan_id": "uuid-lahan-01",
+              "tanggal": "2026-12-12",
+              "aktivitas": "Pemupukan Susulan II (NPK Phonska)",
+              "jenis_aktivitas": "pemupukan",
+              "sumber": "fase_tanam",
+              "prioritas": "sedang",
+              "status_selesai": false,
+              "catatan": null,
+              "diagnosa_id": null
+            }
+          ]
+        }
+      }
+    },
     {
       "endpoint": "POST /api/v1/jadwal",
       "request": {
@@ -15,10 +43,12 @@
         "jenis_aktivitas": "pengairan",
         "sumber": "diagnosa_ai",
         "prioritas": "tinggi",
+        "catatan": null,
         "diagnosa_id": "uuid-diag-99"
       },
       "catatan_request": [
-        "diagnosa_id opsional, diisi jika jadwal berasal dari saran diagnosa."
+        "sumber: untuk tambah jadwal dari form gunakan manual.",
+        "diagnosa_id dan catatan opsional."
       ],
       "response": {
         "status": "success",
@@ -48,8 +78,11 @@
     {
       "endpoint": "PATCH /api/v1/jadwal/{jadwal_id}",
       "request": {
-        "status_selesai": true,
         "tanggal": null,
+        "aktivitas": null,
+        "jenis_aktivitas": null,
+        "prioritas": null,
+        "status_selesai": true,
         "catatan": "Sudah dikerjakan pagi hari"
       },
       "catatan_request": [
@@ -59,7 +92,35 @@
         "status": "success",
         "data": {
           "jadwal_id": "uuid-jdw-01",
-          "status_selesai": true
+          "lahan_id": "uuid-lahan-01",
+          "tanggal": "2026-12-12",
+          "aktivitas": "Pemupukan Susulan II (NPK Phonska)",
+          "jenis_aktivitas": "pemupukan",
+          "sumber": "fase_tanam",
+          "prioritas": "sedang",
+          "status_selesai": true,
+          "catatan": "Sudah dikerjakan pagi hari",
+          "diagnosa_id": null
+        }
+      },
+      "response_error": [
+        {
+          "status": "error",
+          "error": {
+            "code": "JADWAL_NOT_FOUND",
+            "message": "Jadwal tidak ditemukan.",
+            "detail": null
+          }
+        }
+      ]
+    },
+    {
+      "endpoint": "DELETE /api/v1/jadwal/{jadwal_id}",
+      "response": {
+        "status": "success",
+        "data": {
+          "jadwal_id": "uuid-jdw-01",
+          "dihapus": true
         }
       },
       "response_error": [

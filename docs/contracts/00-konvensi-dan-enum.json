@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "versi": "1.1",
+    "versi": "1.2",
     "deskripsi": "Sumber kebenaran tunggal untuk konvensi, enum, ambang keyakinan, dan kode error. Semua kontrak lain merujuk ke file ini."
   },
   "format_respons": {
@@ -18,12 +18,12 @@
     }
   },
   "konvensi": {
-    "auth": "Header Authorization: Bearer <JWT Supabase>. user_id diambil dari token, TIDAK dikirim di body.",
+    "auth": "Login lewat Supabase Auth (lihat 09-auth.json). Setiap request ke /api/v1/* memakai header Authorization: Bearer <JWT Supabase>. user_id diambil dari token, TIDAK dikirim di body.",
     "tanggal": "YYYY-MM-DD",
     "waktu": "ISO 8601 dengan zona, contoh 2026-12-12T13:00:00+07:00",
     "id": "UUID v4. Contoh di kontrak memakai placeholder seperti uuid-lahan-01.",
     "null": "Field tanpa nilai tetap dikirim dengan nilai null, tidak dihilangkan.",
-    "bahasa": "id (Indonesia) untuk semua teks yang tampil ke petani",
+    "bahasa": "UI mendukung id dan en. Teks hasil AI mengikuti profil.bahasa (default id); jika agen belum mendukung en, boleh membalas dalam id. Untuk error, frontend menerjemahkan berdasarkan error.code. error.message selalu berbahasa Indonesia sebagai cadangan.",
     "satuan": {
       "luas_lahan": "m2 saat input, hektar saat tampil (1 ha = 10000 m2)",
       "suhu": "derajat Celcius",
@@ -110,7 +110,20 @@
       "selesai",
       "dirujuk"
     ],
-    "catatan": "Daftar opt_id adalah daftar awal. Final-kan bersama dataset dan validasi dengan penyuluh."
+    "catatan": "Daftar opt_id adalah daftar awal. Final-kan bersama dataset dan validasi dengan penyuluh.",
+    "bahasa": [
+      "id",
+      "en"
+    ],
+    "metode_masuk": [
+      "google",
+      "email"
+    ],
+    "status_jadwal_filter": [
+      "semua",
+      "belum",
+      "selesai"
+    ]
   },
   "kode_error": [
     {
@@ -138,6 +151,16 @@
       "code": "JADWAL_NOT_FOUND",
       "http": 404,
       "arti": "jadwal_id tidak ditemukan"
+    },
+    {
+      "code": "PROFIL_NOT_FOUND",
+      "http": 404,
+      "arti": "Profil pengguna tidak ditemukan"
+    },
+    {
+      "code": "LAHAN_ARCHIVED",
+      "http": 410,
+      "arti": "Lahan sudah dihapus (diarsipkan)"
     },
     {
       "code": "IMAGE_UNREADABLE",
