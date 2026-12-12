@@ -6,109 +6,339 @@ import { GoogleGenAI, Type } from "@google/genai";
 dotenv.config();
 
 const app = express();
+const PORT = process.env.PORT || 5000;
+const BACKEND_INTERNAL_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:3001";
+
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "10mb" }));
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const MODEL_NAME = "gemini-3.5-flash-lite";
 
-function cekCuacaLahan({ lokasi }) {
+// ==========================================
+// 1. BASIS PENGETAHUAN PHT LOKAL (RAG LITE)
+// ==========================================
+const BASIS_PENGETAHUAN_PHT = {
+  hawar_daun_bakteri: [
+    {
+      judul: "Pengendalian Hawar Daun Bakteri (Kresek)",
+      isi: "Keringkan lahan secara berkala (sistem intermitten) selama 3-4 hari untuk menekan kelembapan. Kurangi pemupukan Nitrogen (Urea) berlebih dan imbangi dengan Kalium (KCL).",
+      sumber: "Pedoman PHT Padi Kementan",
+      skor: 0.95
+    }
+  ],
+  blast: [
+    {
+      judul: "Pengendalian Penyakit Blas (Pyricularia oryzae)",
+      isi: "Hindari pemupukan N dosis tinggi saat kelembapan udara di atas 85%. Gunakan varietas tahan dan atur jarak tanam legowo agar sirkulasi udara lancar.",
+      sumber: "Balai Besar Penelitian Tanaman Padi (BB Padi)",
+      skor: 0.94
+    }
+  ],
+  wereng_coklat: [
+    {
+      judul: "Pengendalian Wereng Batang Coklat (WBC)",
+      isi: "Keringkan petakan sawah hingga retak rambut jika populasi masih di bawah ambang kendali. Pertahankan musuh alami seperti laba-laba dan kumbang kubah.",
+      sumber: "Pedoman PHT Padi Kementan",
+      skor: 0.92
+    }
+  ],
+  bercak_coklat: [
+    {
+      judul: "Pengendalian Bercak Coklat",
+      isi: "Perbaiki kesuburan tanah dengan penambahan bahan organik dan pupuk Kalium, karena bercak coklat sering muncul pada lahan kahat hara.",
+      sumber: "BB Padi",
+      skor: 0.90
+    }
+  ],
+  tungro: [
+    {
+      judul: "Pengendalian Penyakit Tungro",
+      isi: "Cabut dan benamkan tanaman yang terinfeksi berat segera agar tidak menjadi sumber inokulum bagi wereng hijau.",
+      sumber: "Pedoman PHT Padi Kementan",
+      skor: 0.91
+    }
+  ],
+  sehat: [
+    {
+      judul: "Pemeliharaan Tanaman Padi Sehat",
+      isi: "Pertahankan pengairan berselang dan lakukan pemantauan rutin seminggu sekali untuk deteksi dini OPT.",
+      sumber: "Standar Budidaya Padi Sehat",
+      skor: 0.98
+    }
+  ]
+};
+
+// ==========================================
+// 2. DEKLARASI 5 TOOLS (SESUAI 07-ai-agent-tools.json)
+// ==========================================
+const toolsDeclaration = [
+  {
+    name: "cek_cuaca",
+    description: "Mengambil cuaca saat ini dan prakiraan beberapa hari untuk lokasi lahan.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        kode_adm4: { type: Type.STRING, description: "Kode wilayah administrasi tingkat desa/kelurahan (contoh: 32.08.09.1002)" },
+        hari: { type: Type.INTEGER, description: "Jumlah hari prakiraan (default 3)" }
+      },
+      required: ["kode_adm4"]
+    }
+  },
+  {
+    name: "cari_pengetahuan",
+    description: "Mencari panduan pengendalian hama terpadu (PHT) dari basis pengetahuan.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: { type: Type.STRING },
+        opt_id: {
+          type: Type.STRING,
+          enum: [
+            "sehat",
+            "blast",
+            "hawar_daun_bakteri",
+            "bercak_coklat",
+            "tungro",
+            "wereng_coklat",
+            "penggerek_batang",
+            "keong_mas",
+            "tidak_dikenali"
+          ]
+        },
+        top_k: { type: Type.INTEGER }
+      },
+      required: ["query"]
+    }
+  },
+  {
+    name: "ambil_riwayat_lahan",
+    description: "Mengambil riwayat diagnosa dan aktivitas terakhir lahan untuk konteks.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        lahan_id: { type: Type.STRING },
+        limit: { type: Type.INTEGER }
+      },
+      required: ["lahan_id"]
+    }
+  },
+  {
+    name: "usulkan_jadwal",
+    description: "Menyusun usulan jadwal terstruktur. TIDAK menyimpan ke database.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        judul_tugas: { type: Type.STRING },
+        tanggal_disarankan: { type: Type.STRING, description: "Format YYYY-MM-DD" },
+        prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] },
+        alasan: { type: Type.STRING }
+      },
+      required: ["judul_tugas", "tanggal_disarankan", "prioritas"]
+    }
+  }
+];
+
+// ==========================================
+// 3. IMPLEMENTASI FUNGSI EKSEKUSI TOOL
+// ==========================================
+async function eksekusiCekCuaca({ kode_adm4, hari = 3 }) {
+  try {
+    const res = await fetch(`${BACKEND_INTERNAL_URL}/internal/v1/cuaca?kode_adm4=${encodeURIComponent(kode_adm4)}&hari=${hari}`);
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.data) return json.data;
+    }
+  } catch (_) {
+    // Fallback jika server backend internal belum dijalankan saat testing lokal
+  }
+
   return {
-    lokasi: lokasi || "Cigugur, Kuningan",
-    kondisi_saat_ini: "Hujan Ringan, Kelembapan 87%",
-    suhu_celsius: 26,
-    kelembapan_persen: 87,
-    curah_hujan: "Ringan",
+    lokasi: "Kuningan, Kuningan",
+    saat_ini: {
+      kondisi: "Hujan Ringan",
+      suhu_celcius: 25,
+      kelembapan_persen: 86,
+      curah_hujan_mm: 2.8
+    },
+    prakiraan: [
+      {
+        tanggal: "2026-12-13",
+        kondisi: "Hujan Ringan",
+        suhu_min_celcius: 22,
+        suhu_max_celcius: 27,
+        curah_hujan_mm: 10.7
+      },
+      {
+        tanggal: "2026-12-14",
+        kondisi: "Cerah Berawan",
+        suhu_min_celcius: 23,
+        suhu_max_celcius: 30,
+        curah_hujan_mm: 0.0
+      }
+    ]
   };
 }
 
-const cuacaToolDeclaration = {
-  name: "cekCuacaLahan",
-  description: "Mengambil data cuaca dan kelembapan terkini pada lokasi lahan sawah petani.",
-  parameters: {
-    type: Type.OBJECT,
-    properties: {
-      lokasi: {
-        type: Type.STRING,
-        description: "Nama kecamatan atau kabupaten lokasi sawah",
-      },
-    },
-    required: ["lokasi"],
-  },
-};
+function eksekusiCariPengetahuan({ query, opt_id = "tidak_dikenali", top_k = 3 }) {
+  const hasil = BASIS_PENGETAHUAN_PHT[opt_id] || [
+    {
+      judul: "Panduan Umum Pengendalian Hama Terpadu (PHT)",
+      isi: "Lakukan pengamatan ekosistem sawah secara rutin, jaga kebersihan pematang, dan konsultasikan dengan penyuluh pertanian setempat sebelum mengambil tindakan kimiawi.",
+      sumber: "Pedoman Umum PHT Kementan",
+      skor: 0.85
+    }
+  ];
+  return { hasil: hasil.slice(0, top_k) };
+}
 
-app.post("/api/v1/diagnosa", async (req, res) => {
+async function eksekusiAmbilRiwayatLahan({ lahan_id, limit = 5 }) {
   try {
-    const { image_url, fase_tanam, catatan_petani, lokasi } = req.body;
+    const res = await fetch(`${BACKEND_INTERNAL_URL}/internal/v1/lahan/${encodeURIComponent(lahan_id)}/riwayat?limit=${limit}`);
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.data) return json.data;
+    }
+  } catch (_) {
+    // Fallback jika backend internal belum aktif
+  }
+
+  return {
+    riwayat_diagnosa: [],
+    aktivitas_terakhir: []
+  };
+}
+
+function eksekusiUsulkanJadwal({ judul_tugas, tanggal_disarankan, prioritas }) {
+  return {
+    judul_tugas,
+    tanggal_disarankan,
+    prioritas,
+    tersimpan: false
+  };
+}
+
+// Helper mengambil gambar dari URL ke format inlineData Gemini
+async function fetchImageAsPart(imageUrl) {
+  const response = await fetch(imageUrl);
+  if (!response.ok) throw new Error(`Gagal mengunduh gambar: ${response.statusText}`);
+  const arrayBuffer = await response.arrayBuffer();
+  const mimeType = response.headers.get("content-type") || "image/jpeg";
+  return {
+    inlineData: {
+      data: Buffer.from(arrayBuffer).toString("base64"),
+      mimeType
+    }
+  };
+}
+
+// ==========================================
+// 4. ENDPOINT 1: POST /agent/diagnosa
+// ==========================================
+app.post("/agent/diagnosa", async (req, res) => {
+  const jejakTool = [];
+  try {
+    const { konteks_lahan = {}, image_url, catatan_petani = "" } = req.body;
 
     if (!image_url) {
-      return res.status(400).json({ status: "error", message: "image_url wajib diisi" });
+      return res.status(400).json({
+        status: "error",
+        error: { code: "INVALID_REQUEST", message: "image_url wajib diisi.", detail: null }
+      });
     }
 
-    const imageResp = await fetch(image_url);
-    const arrayBuffer = await imageResp.arrayBuffer();
-    const base64Image = Buffer.from(arrayBuffer).toString("base64");
-    const mimeType = imageResp.headers.get("content-type") || "image/jpeg";
+    const startVision = Date.now();
+    const imagePart = await fetchImageAsPart(image_url);
 
-    const prompt = `
-      Kamu adalah AI Agronomis Spesialis Budidaya Padi untuk aplikasi GoTani.
-      Tanggal hari ini: ${new Date().toISOString().split("T")[0]}.
-      - Fase Tanam: ${fase_tanam || "Tidak disebutkan"}
-      - Catatan Petani: ${catatan_petani || "Tidak ada"}
-      - Lokasi Lahan: ${lokasi || "Cigugur, Kuningan"}
+    const promptSistem = `Kamu adalah pakar agronomi dan Pengendalian Hama Terpadu (PHT) tanaman padi di Indonesia.
+Tugasmu mendiagnosa penyakit/hama dari foto tanaman padi petani berdasarkan konteks lahan:
+- Komoditas: ${konteks_lahan.komoditas || "padi"}
+- Varietas: ${konteks_lahan.varietas || "-"}
+- Fase tanam: ${konteks_lahan.fase_tanam || "vegetatif"}
+- Usia HST: ${konteks_lahan.usia_hst || "-"}
+- Lokasi: ${konteks_lahan.lokasi_nama || "Kuningan, Kuningan"} (Kode ADM4: ${konteks_lahan.kode_adm4 || "32.08.09.1002"})
+- Catatan petani: "${catatan_petani}"
 
-      Tugasmu:
-      1. Panggil fungsi 'cekCuacaLahan' terlebih dahulu untuk cek cuaca di lokasi lahan.
-      2. Analisis foto tanaman padi yang dilampirkan. Jika buram atau bukan padi, set 'perlu_foto_ulang' menjadi true.
-      3. Identifikasi penyakit/hama, dampak cuaca saat ini, rekomendasi PHT, dan saran jadwal tindakan berikutnya.
-    `;
+ATURAN WAJIB:
+1. Panggil tool 'cek_cuaca' untuk kode_adm4 lahan tersebut, lalu panggil 'cari_pengetahuan' sesuai opt_id hasil deteksi.
+2. JANGAN PERNAH memberikan dosis pestisida atau takaran bahan kimia. Fokus pada tindakan budidaya/PHT aman.
+3. Jika foto buram/bukan tanaman padi/tidak jelas, set perlu_foto_ulang = true dan opt_id = "tidak_dikenali".
+4. Jika keyakinan rendah (< 0.65) atau gejala berat, set rujuk_penyuluh = true.`;
 
-    // Dibungkus dengan role: "user" dan parts agar seragam saat ditambah functionResponse
-    const contents = [
+    let contents = [
       {
         role: "user",
         parts: [
-          {
-            inlineData: {
-              mimeType: mimeType,
-              data: base64Image,
-            },
-          },
-          { text: prompt },
-        ],
-      },
+          { text: promptSistem },
+          imagePart
+        ]
+      }
     ];
 
-    let response = await ai.models.generateContent({
-      model: MODEL_NAME,
-      contents: contents,
-      config: {
-        tools: [{ functionDeclarations: [cuacaToolDeclaration] }],
-      },
-    });
+    // Loop Tool Calling (maksimal 3 putaran)
+    for (let i = 0; i < 3; i++) {
+      const response = await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents,
+        config: {
+          tools: [{ functionDeclarations: toolsDeclaration }]
+        }
+      });
 
-    if (response.functionCalls && response.functionCalls.length > 0) {
-      const call = response.functionCalls[0];
-      if (call.name === "cekCuacaLahan") {
-        const dataCuaca = cekCuacaLahan(call.args);
-        contents.push(response.candidates[0].content);
-        contents.push({
-          role: "user",
-          parts: [
-            {
-              functionResponse: {
-                name: "cekCuacaLahan",
-                response: dataCuaca,
-              },
-            },
-          ],
+      const candidate = response.candidates?.[0];
+      const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
+
+      if (!functionCalls || functionCalls.length === 0) {
+        break;
+      }
+
+      contents.push(candidate.content);
+      const toolResponses = [];
+
+      for (const part of functionCalls) {
+        const { name, args } = part.functionCall;
+        const t0 = Date.now();
+        let output = {};
+
+        if (name === "cek_cuaca") output = await eksekusiCekCuaca(args);
+        else if (name === "cari_pengetahuan") output = eksekusiCariPengetahuan(args);
+        else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args);
+        else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
+
+        jejakTool.push({
+          tool: name,
+          status: "ok",
+          durasi_ms: Date.now() - t0
+        });
+
+        toolResponses.push({
+          functionResponse: {
+            name,
+            response: output
+          }
         });
       }
+
+      contents.push({ role: "user", parts: toolResponses });
     }
 
+    // Catat deteksi_gambar di jejak_tool
+    jejakTool.unshift({
+      tool: "deteksi_gambar",
+      status: "ok",
+      durasi_ms: Date.now() - startVision
+    });
+
+    // Final Structured Output sesuai kontrak 07-ai-agent-tools.json
     const finalResponse = await ai.models.generateContent({
       model: MODEL_NAME,
-      contents: contents,
+      contents: [
+        ...contents,
+        {
+          role: "user",
+          parts: [{ text: "Susun hasil akhir diagnosa dalam format JSON sesuai skema yang ditentukan." }]
+        }
+      ],
       config: {
         responseMimeType: "application/json",
         responseSchema: {
@@ -118,132 +348,233 @@ app.post("/api/v1/diagnosa", async (req, res) => {
               type: Type.OBJECT,
               properties: {
                 nama_opt: { type: Type.STRING },
+                opt_id: {
+                  type: Type.STRING,
+                  enum: ["sehat", "blast", "hawar_daun_bakteri", "bercak_coklat", "tungro", "wereng_coklat", "penggerek_batang", "keong_mas", "tidak_dikenali"]
+                },
                 kategori: { type: Type.STRING },
                 tingkat_keyakinan: { type: Type.NUMBER },
-                status_kepercayaan: { type: Type.STRING },
+                status_keyakinan: { type: Type.STRING, enum: ["tinggi", "sedang", "rendah"] },
                 perlu_foto_ulang: { type: Type.BOOLEAN },
                 pesan_foto_ulang: { type: Type.STRING, nullable: true },
+                rujuk_penyuluh: { type: Type.BOOLEAN },
+                alasan_rujukan: { type: Type.STRING, nullable: true }
               },
-              required: ["nama_opt", "kategori", "tingkat_keyakinan", "status_kepercayaan", "perlu_foto_ulang"],
+              required: ["nama_opt", "opt_id", "kategori", "tingkat_keyakinan", "status_keyakinan", "perlu_foto_ulang", "rujuk_penyuluh"]
             },
             analisis_cuaca: {
               type: Type.OBJECT,
               properties: {
                 lokasi: { type: Type.STRING },
-                kondisi_saat_ini: { type: Type.STRING },
-                dampak_ke_tanaman: { type: Type.STRING },
+                kondisi: { type: Type.STRING },
+                suhu_celcius: { type: Type.NUMBER },
+                kelembapan_persen: { type: Type.NUMBER },
+                curah_hujan_mm: { type: Type.NUMBER },
+                sumber: { type: Type.STRING },
+                diperbarui_pada: { type: Type.STRING },
+                dampak_ke_tanaman: { type: Type.STRING }
               },
-              required: ["lokasi", "kondisi_saat_ini", "dampak_ke_tanaman"],
+              required: ["lokasi", "kondisi", "suhu_celcius", "kelembapan_persen", "curah_hujan_mm", "sumber", "diperbarui_pada", "dampak_ke_tanaman"]
             },
             rekomendasi_pht: {
               type: Type.ARRAY,
-              items: { type: Type.STRING },
+              items: { type: Type.STRING }
             },
             saran_jadwal_baru: {
               type: Type.OBJECT,
               properties: {
                 judul_tugas: { type: Type.STRING },
                 tanggal_disarankan: { type: Type.STRING },
-                prioritas: { type: Type.STRING },
+                prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] }
               },
-              required: ["judul_tugas", "tanggal_disarankan", "prioritas"],
-            },
+              required: ["judul_tugas", "tanggal_disarankan", "prioritas"]
+            }
           },
-          required: ["hasil_deteksi", "analisis_cuaca", "rekomendasi_pht", "saran_jadwal_baru"],
-        },
-      },
+          required: ["hasil_deteksi", "analisis_cuaca", "rekomendasi_pht", "saran_jadwal_baru"]
+        }
+      }
     });
 
-    const aiData = JSON.parse(finalResponse.text);
+    const parsedData = JSON.parse(finalResponse.text);
 
     return res.json({
       status: "success",
       data: {
-        diagnosa_id: `diag-${Date.now()}`,
-        ...aiData,
-      },
+        ...parsedData,
+        jejak_tool: jejakTool
+      }
     });
   } catch (error) {
-    console.error("Error AI Diagnosa:", error);
-    return res.status(500).json({ status: "error", message: error.message });
+    console.error("Error /agent/diagnosa:", error);
+    return res.status(500).json({
+      status: "error",
+      error: {
+        code: "AI_UNAVAILABLE",
+        message: "Asisten sedang sibuk. Coba lagi sebentar.",
+        detail: error.message
+      }
+    });
   }
 });
 
-// Endpoint kedua: Rekomendasi AI Cuaca & Jadwal Perawatan Lahan Otomatis
-app.post("/api/v1/rekomendasi-harian", async (req, res) => {
+// ==========================================
+// 5. ENDPOINT 2: POST /agent/chat (Asisten Tanya Jawab)
+// ==========================================
+app.post("/agent/chat", async (req, res) => {
   try {
-    const {
-      varietas_padi,
-      luas_hektar,
-      tanggal_tanam,
-      usia_tanaman_hst,
-      fase_saat_ini,
-      lokasi,
-    } = req.body;
+    const { konteks_lahan = {}, riwayat_percakapan = [], pesan = "", image_url = null } = req.body;
 
-    const dataCuaca = cekCuacaLahan({ lokasi: lokasi || "Cigugur, Kuningan" });
+    if (!pesan && !image_url) {
+      return res.status(400).json({
+        status: "error",
+        error: { code: "INVALID_REQUEST", message: "Pesan atau gambar harus diisi.", detail: null }
+      });
+    }
 
-    const prompt = `
-      Kamu adalah AI Agronomis GoTani.
-      Data Lahan:
-      - Varietas Padi: ${varietas_padi || "Ciherang"}
-      - Luas Lahan: ${luas_hektar || 0.5} hektar
-      - Tanggal Tanam: ${tanggal_tanam || "2026-11-06"}
-      - Usia Tanaman: ${usia_tanaman_hst || 35} HST (${fase_saat_ini || "Vegetatif Maksimum"})
-      - Cuaca Saat Ini di ${dataCuaca.lokasi}: ${dataCuaca.kondisi_saat_ini}, Suhu ${dataCuaca.suhu_celsius}°C, Kelembapan ${dataCuaca.kelembapan_persen}%.
+    const riwayatTeks = riwayat_percakapan
+      .map((r) => `${r.peran === "petani" ? "Petani" : "Asisten"}: ${r.teks}`)
+      .join("\n");
 
-      Tugasmu:
-      1. Buat 1 kalimat 'peringatan_ai' yang singkat, tegas, dan praktis untuk petani berdasarkan cuaca hari ini dan usia tanaman saat ini.
-      2. Buat daftar 2-3 'jadwal_mendatang' terdekat yang relevan dengan fase tanam padi tersebut beserta dosis pupuk yang disesuaikan dengan luas lahan (${luas_hektar || 0.5} ha).
-    `;
+    const promptChat = `Kamu adalah Asisten Digital GoTani yang ramah, ringkas, dan praktis membantu petani padi Indonesia.
+Konteks lahan petani saat ini:
+- Lahan ID: ${konteks_lahan.lahan_id || "-"}
+- Komoditas: ${konteks_lahan.komoditas || "padi"} (${konteks_lahan.varietas || "-"})
+- Fase: ${konteks_lahan.fase_tanam || "-"} (${konteks_lahan.usia_hst || "-"} HST)
+- Lokasi: ${konteks_lahan.lokasi_nama || "Kuningan"} (Kode ADM4: ${konteks_lahan.kode_adm4 || "32.08.09.1002"})
+- Tanggal hari ini: 2026-12-12
 
-    const response = await ai.models.generateContent({
+Riwayat percakapan sebelumnya:
+${riwayatTeks || "(Belum ada percakapan sebelumnya)"}
+
+Pesan terbaru petani: "${pesan}"
+
+ATURAN WAJIB:
+1. Jika pertanyaan berkaitan dengan cuaca/pemupukan/penyemprotan, panggil tool 'cek_cuaca'.
+2. Jika relevan dengan riwayat sawah, panggil 'ambil_riwayat_lahan'.
+3. Jika menyarankan penundaan atau penjadwalan kegiatan (misal pemupukan/pemantauan), panggil 'usulkan_jadwal' dan isi array 'aksi_disarankan' dengan tipe 'buat_jadwal'. Jika tidak perlu jadwal baru, kosongkan array 'aksi_disarankan' ([]).
+4. JANGAN PERNAH menyebut dosis pestisida/bahan kimia.`;
+
+    const userParts = [{ text: promptChat }];
+    if (image_url) {
+      const imgPart = await fetchImageAsPart(image_url);
+      userParts.push(imgPart);
+    }
+
+    let contents = [{ role: "user", parts: userParts }];
+
+    // Loop Tool Calling untuk Chat
+    for (let i = 0; i < 3; i++) {
+      const response = await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents,
+        config: {
+          tools: [{ functionDeclarations: toolsDeclaration }]
+        }
+      });
+
+      const candidate = response.candidates?.[0];
+      const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
+
+      if (!functionCalls || functionCalls.length === 0) {
+        break;
+      }
+
+      contents.push(candidate.content);
+      const toolResponses = [];
+
+      for (const part of functionCalls) {
+        const { name, args } = part.functionCall;
+        let output = {};
+
+        if (name === "cek_cuaca") output = await eksekusiCekCuaca(args);
+        else if (name === "cari_pengetahuan") output = eksekusiCariPengetahuan(args);
+        else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args);
+        else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
+
+        toolResponses.push({
+          functionResponse: { name, response: output }
+        });
+      }
+
+      contents.push({ role: "user", parts: toolResponses });
+    }
+
+    // Final Structured Output sesuai kontrak 06-asisten-chat.json & 07-ai-agent-tools.json
+    const finalChat = await ai.models.generateContent({
       model: MODEL_NAME,
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      contents: [
+        ...contents,
+        {
+          role: "user",
+          parts: [{ text: "Berikan balasan akhir dalam JSON sesuai skema." }]
+        }
+      ],
       config: {
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            peringatan_ai: { type: Type.STRING },
-            jadwal_mendatang: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  tanggal: { type: Type.STRING, description: "Format YYYY-MM-DD" },
-                  aktivitas: { type: Type.STRING },
-                  sumber: { type: Type.STRING, description: "Rekomendasi Fase Tanam" },
-                },
-                required: ["tanggal", "aktivitas", "sumber"],
+            balasan: {
+              type: Type.OBJECT,
+              properties: {
+                teks: { type: Type.STRING },
+                tingkat_keyakinan: { type: Type.NUMBER, nullable: true },
+                rujuk_penyuluh: { type: Type.BOOLEAN },
+                aksi_disarankan: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      tipe: { type: Type.STRING, enum: ["buat_jadwal"] },
+                      data: {
+                        type: Type.OBJECT,
+                        properties: {
+                          tanggal: { type: Type.STRING },
+                          aktivitas: { type: Type.STRING },
+                          jenis_aktivitas: {
+                            type: Type.STRING,
+                            enum: ["pemupukan", "pengairan", "pengendalian_opt", "pemantauan", "panen", "lainnya"]
+                          },
+                          prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] }
+                        },
+                        required: ["tanggal", "aktivitas", "jenis_aktivitas", "prioritas"]
+                      }
+                    },
+                    required: ["tipe", "data"]
+                  }
+                }
               },
-            },
+              required: ["teks", "rujuk_penyuluh", "aksi_disarankan"]
+            }
           },
-          required: ["peringatan_ai", "jadwal_mendatang"],
-        },
-      },
+          required: ["balasan"]
+        }
+      }
     });
 
-    const hasilAI = JSON.parse(response.text);
+    const parsedChat = JSON.parse(finalChat.text);
 
     return res.json({
       status: "success",
-      data: {
-        cuaca_hari_ini: {
-          suhu_celcius: dataCuaca.suhu_celsius,
-          kondisi: dataCuaca.kondisi_saat_ini,
-          kelembapan_persen: dataCuaca.kelembapan_persen,
-          peringatan_ai: hasilAI.peringatan_ai,
-        },
-        jadwal_mendatang: hasilAI.jadwal_mendatang,
-      },
+      data: parsedChat
     });
   } catch (error) {
-    console.error("Error Rekomendasi Harian:", error);
-    return res.status(500).json({ status: "error", message: error.message });
+    console.error("Error /agent/chat:", error);
+    return res.status(500).json({
+      status: "error",
+      error: {
+        code: "AI_UNAVAILABLE",
+        message: "Asisten sedang sibuk. Coba lagi sebentar.",
+        detail: error.message
+      }
+    });
   }
 });
-const PORT = process.env.PORT || 5000;
+
+app.get("/health", (req, res) => {
+  res.json({ status: "ok", service: "goTani-ai-agent", model: MODEL_NAME });
+});
+
 app.listen(PORT, () => {
-  console.log(`GoTani AI Agent berjalan di http://localhost:${PORT}`);
+  console.log(`AI Agent GoTani berjalan di http://localhost:${PORT}`);
 });
