@@ -169,6 +169,80 @@ app.post("/api/v1/diagnosa", async (req, res) => {
   }
 });
 
+// Endpoint kedua: Rekomendasi AI Cuaca & Jadwal Perawatan Lahan Otomatis
+app.post("/api/v1/rekomendasi-harian", async (req, res) => {
+  try {
+    const {
+      varietas_padi,
+      luas_hektar,
+      tanggal_tanam,
+      usia_tanaman_hst,
+      fase_saat_ini,
+      lokasi,
+    } = req.body;
+
+    const dataCuaca = cekCuacaLahan({ lokasi: lokasi || "Cigugur, Kuningan" });
+
+    const prompt = `
+      Kamu adalah AI Agronomis GoTani.
+      Data Lahan:
+      - Varietas Padi: ${varietas_padi || "Ciherang"}
+      - Luas Lahan: ${luas_hektar || 0.5} hektar
+      - Tanggal Tanam: ${tanggal_tanam || "2026-11-06"}
+      - Usia Tanaman: ${usia_tanaman_hst || 35} HST (${fase_saat_ini || "Vegetatif Maksimum"})
+      - Cuaca Saat Ini di ${dataCuaca.lokasi}: ${dataCuaca.kondisi_saat_ini}, Suhu ${dataCuaca.suhu_celsius}°C, Kelembapan ${dataCuaca.kelembapan_persen}%.
+
+      Tugasmu:
+      1. Buat 1 kalimat 'peringatan_ai' yang singkat, tegas, dan praktis untuk petani berdasarkan cuaca hari ini dan usia tanaman saat ini.
+      2. Buat daftar 2-3 'jadwal_mendatang' terdekat yang relevan dengan fase tanam padi tersebut beserta dosis pupuk yang disesuaikan dengan luas lahan (${luas_hektar || 0.5} ha).
+    `;
+
+    const response = await ai.models.generateContent({
+      model: MODEL_NAME,
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            peringatan_ai: { type: Type.STRING },
+            jadwal_mendatang: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  tanggal: { type: Type.STRING, description: "Format YYYY-MM-DD" },
+                  aktivitas: { type: Type.STRING },
+                  sumber: { type: Type.STRING, description: "Rekomendasi Fase Tanam" },
+                },
+                required: ["tanggal", "aktivitas", "sumber"],
+              },
+            },
+          },
+          required: ["peringatan_ai", "jadwal_mendatang"],
+        },
+      },
+    });
+
+    const hasilAI = JSON.parse(response.text);
+
+    return res.json({
+      status: "success",
+      data: {
+        cuaca_hari_ini: {
+          suhu_celcius: dataCuaca.suhu_celsius,
+          kondisi: dataCuaca.kondisi_saat_ini,
+          kelembapan_persen: dataCuaca.kelembapan_persen,
+          peringatan_ai: hasilAI.peringatan_ai,
+        },
+        jadwal_mendatang: hasilAI.jadwal_mendatang,
+      },
+    });
+  } catch (error) {
+    console.error("Error Rekomendasi Harian:", error);
+    return res.status(500).json({ status: "error", message: error.message });
+  }
+});
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`GoTani AI Agent berjalan di http://localhost:${PORT}`);
