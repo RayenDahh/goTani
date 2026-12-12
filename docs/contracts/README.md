@@ -9,11 +9,13 @@ Kontrak ini adalah kesepakatan format data antar modul. **Semua modul wajib meng
 | `00-konvensi-dan-enum.json` | Konvensi, enum, ambang keyakinan, kode error | Semua |
 | `01-diagnosa-tanaman.json` | `POST /api/v1/diagnosa` | Frontend, Backend, AI |
 | `02-dashboard-cuaca-jadwal.json` | `GET /api/v1/dashboard` | Frontend, Backend |
-| `03-profil-lahan-awal.json` | `POST` dan `GET /api/v1/lahan` | Frontend, Backend |
+| `03-profil-lahan-awal.json` | CRUD `/api/v1/lahan`, `GET /api/v1/wilayah` | Frontend, Backend |
 | `04-riwayat-dan-log.json` | `GET /api/v1/riwayat`, `POST /api/v1/log` | Frontend, Backend |
-| `05-jadwal.json` | `POST /api/v1/jadwal`, `PATCH /api/v1/jadwal/{id}` | Frontend, Backend |
+| `05-jadwal.json` | CRUD `/api/v1/jadwal` | Frontend, Backend |
 | `06-asisten-chat.json` | `POST /api/v1/asisten/chat` | Frontend, Backend, AI |
-| `07-ai-agent-tools.json` | Kontrak internal backend dan ai-agent, definisi tool | Backend, AI |
+| `07-ai-agent-tools.json` | Kontrak internal backend dan ai-agent, definisi tool, mode mock | Backend, AI |
+| `08-profil.json` | `GET` dan `PATCH /api/v1/profil` | Frontend, Backend |
+| `09-auth.json` | Alur login/daftar, RLS, Google OAuth | Frontend, Backend |
 
 Data referensi (bukan kontrak) ada di `docs/references/`.
 
@@ -37,6 +39,19 @@ Data referensi (bukan kontrak) ada di `docs/references/`.
 2. Ubah file kontrak, naikkan `_meta.versi`, catat di `docs/CHANGELOG-kontrak.md`.
 3. Buka PR ke `dev` dan tandai modul yang terdampak. Project Lead menyetujui.
 4. Setelah merge, Project Lead mengabari semua anggota.
+
+## Siapa mengerjakan endpoint apa
+
+| Kontrak | Dikerjakan |
+|---|---|
+| 01 sampai 06, 08 (`/api/v1/*`) | Backend. Frontend memanggil. |
+| 07 (`/agent/*` dan tool) | AI Engineer. Backend memanggil. |
+| 07 (`/internal/*`) | Backend. Agen memanggil. |
+| 09 (auth) | Backend mengatur Supabase, Frontend memakai SDK. |
+
+## Frontend sebelum API siap
+
+Simpan data sementara di localStorage dengan **nama field persis seperti di kontrak**, lewat satu lapisan (misalnya `src/api/lahan.js`) yang nanti diganti ke API asli tanpa mengubah halaman.
 
 ## Menguji sesuai kontrak
 

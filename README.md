@@ -8,6 +8,7 @@ Asisten digital untuk petani padi. Petani memotret tanaman, lalu asisten mengena
 
 - Diagnosa penyakit/hama dari foto, lengkap dengan tingkat keyakinan.
 - Rekomendasi PHT berdasarkan cuaca dan fase tanam.
+- Masuk dengan Google atau email + password.
 - Dashboard cuaca (BMKG) dan jadwal pekerjaan.
 - Catatan pupuk dan aktivitas lahan.
 - Tanya jawab dengan asisten digital.
@@ -43,7 +44,9 @@ goTani/
 │   ├── contracts/     # kontrak API (JSON), WAJIB diikuti
 │   ├── references/    # contoh data luar (BMKG)
 │   ├── CHANGELOG-kontrak.md
-│   └── SETUP-GITHUB.md
+│   ├── SETUP-GITHUB.md
+│   ├── SPRINT-2.md
+│   └── ISSUES-SPRINT-2.md
 ├── .github/pull_request_template.md
 ├── .env.example
 └── .gitignore
@@ -78,4 +81,5 @@ goTani/
 
 - Kontrak API: `docs/contracts/README.md`
 - Pengaturan GitHub: `docs/SETUP-GITHUB.md`
+- Rencana sprint: `docs/SPRINT-2.md` dan `docs/ISSUES-SPRINT-2.md`
 - Perubahan kontrak: `docs/CHANGELOG-kontrak.md`
