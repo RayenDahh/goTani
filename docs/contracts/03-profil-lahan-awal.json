@@ -1,15 +1,37 @@
 {
   "_meta": {
-    "versi": "1.1",
-    "deskripsi": "Pendaftaran dan daftar lahan. kode_adm4 wajib agar cuaca BMKG bisa diambil per lahan.",
+    "versi": "1.2",
+    "deskripsi": "CRUD lahan dan daftar wilayah. kode_adm4 wajib agar cuaca BMKG bisa diambil per lahan.",
     "pemilik": "Backend, Frontend (form)",
     "rujukan": "00-konvensi-dan-enum.json"
   },
   "endpoints": [
     {
+      "endpoint": "GET /api/v1/wilayah?induk_kode=32.08.09",
+      "deskripsi": "Daftar wilayah bertingkat untuk dropdown di form lahan. induk_kode kosong = daftar provinsi. Tingkat: 2 digit provinsi, 32.08 kabupaten, 32.08.09 kecamatan, 32.08.09.1002 desa (kode adm4).",
+      "response": {
+        "status": "success",
+        "data": {
+          "induk_kode": "32.08.09",
+          "tingkat": "desa",
+          "wilayah": [
+            {
+              "kode": "32.08.09.1002",
+              "nama": "Kuningan",
+              "lat": -6.9788,
+              "lon": 108.4771
+            }
+          ]
+        }
+      },
+      "catatan": [
+        "Contoh hanya memuat satu desa. Sumber data dipilih Backend (tabel wilayah dari kode wilayah resmi). Untuk demo boleh dibatasi Kabupaten Kuningan.",
+        "Alternatif sementara: Frontend memakai berkas JSON statis wilayah dengan struktur yang sama."
+      ]
+    },
+    {
       "endpoint": "POST /api/v1/lahan",
       "request": {
-        "nama_petani": "Pak Budi",
         "nama_lahan": "Sawah Blok Kidul",
         "provinsi": "Jawa Barat",
         "kabupaten": "Kuningan",
@@ -23,9 +45,8 @@
         "tanggal_mulai_tanam": "2026-11-06"
       },
       "catatan_request": [
-        "kode_adm4 diisi dari pilihan wilayah (frontend memakai daftar wilayah/lookup BMKG).",
-        "lat dan lon opsional (boleh null).",
-        "nama_petani opsional jika profil sudah ada."
+        "Nama petani ada di profil (08-profil.json), tidak lagi dikirim di sini.",
+        "lat dan lon opsional (boleh null)."
       ],
       "response": {
         "status": "success",
@@ -57,7 +78,7 @@
     },
     {
       "endpoint": "GET /api/v1/lahan",
-      "deskripsi": "Daftar lahan milik pengguna yang sedang masuk.",
+      "deskripsi": "Daftar lahan milik pengguna (tanpa lahan yang diarsipkan).",
       "response": {
         "status": "success",
         "data": {
@@ -68,16 +89,139 @@
               "komoditas": "padi",
               "varietas_padi": "Ciherang",
               "luas_lahan_m2": 5000,
+              "provinsi": "Jawa Barat",
               "kabupaten": "Kuningan",
               "kecamatan": "Kuningan",
               "desa": "Kuningan",
               "kode_adm4": "32.08.09.1002",
+              "lat": -6.9788,
+              "lon": 108.4771,
               "tanggal_mulai_tanam": "2026-11-06",
+              "usia_hst": 36,
+              "fase_tanam": "vegetatif",
               "estimasi_panen": "2027-02-19"
             }
           ]
         }
       }
+    },
+    {
+      "endpoint": "GET /api/v1/lahan/{lahan_id}",
+      "response": {
+        "status": "success",
+        "data": {
+          "lahan_id": "uuid-lahan-01",
+          "nama_lahan": "Sawah Blok Kidul",
+          "komoditas": "padi",
+          "varietas_padi": "Ciherang",
+          "luas_lahan_m2": 5000,
+          "provinsi": "Jawa Barat",
+          "kabupaten": "Kuningan",
+          "kecamatan": "Kuningan",
+          "desa": "Kuningan",
+          "kode_adm4": "32.08.09.1002",
+          "lat": -6.9788,
+          "lon": 108.4771,
+          "tanggal_mulai_tanam": "2026-11-06",
+          "usia_hst": 36,
+          "fase_tanam": "vegetatif",
+          "estimasi_panen": "2027-02-19"
+        }
+      },
+      "response_error": [
+        {
+          "status": "error",
+          "error": {
+            "code": "LAHAN_NOT_FOUND",
+            "message": "Data lahan tidak ditemukan.",
+            "detail": null
+          }
+        },
+        {
+          "status": "error",
+          "error": {
+            "code": "FORBIDDEN",
+            "message": "Anda tidak memiliki akses ke lahan ini.",
+            "detail": null
+          }
+        }
+      ]
+    },
+    {
+      "endpoint": "PATCH /api/v1/lahan/{lahan_id}",
+      "request": {
+        "nama_lahan": "Sawah Blok Lor",
+        "luas_lahan_m2": 6000,
+        "varietas_padi": "Inpari 32",
+        "tanggal_mulai_tanam": null,
+        "kode_adm4": null,
+        "buat_ulang_jadwal_otomatis": false
+      },
+      "catatan_request": [
+        "Semua field opsional. Hanya field yang dikirim yang diubah.",
+        "Mengubah tanggal_mulai_tanam: backend menghitung ulang usia_hst, fase_tanam, estimasi_panen. Jadwal otomatis baru dibuat ulang hanya jika buat_ulang_jadwal_otomatis = true.",
+        "Mengubah kode_adm4 sebaiknya disertai desa, kecamatan, kabupaten, lat, lon yang baru."
+      ],
+      "response": {
+        "status": "success",
+        "data": {
+          "lahan_id": "uuid-lahan-01",
+          "nama_lahan": "Sawah Blok Kidul",
+          "komoditas": "padi",
+          "varietas_padi": "Ciherang",
+          "luas_lahan_m2": 5000,
+          "provinsi": "Jawa Barat",
+          "kabupaten": "Kuningan",
+          "kecamatan": "Kuningan",
+          "desa": "Kuningan",
+          "kode_adm4": "32.08.09.1002",
+          "lat": -6.9788,
+          "lon": 108.4771,
+          "tanggal_mulai_tanam": "2026-11-06",
+          "usia_hst": 36,
+          "fase_tanam": "vegetatif",
+          "estimasi_panen": "2027-02-19"
+        }
+      },
+      "response_error": [
+        {
+          "status": "error",
+          "error": {
+            "code": "LAHAN_NOT_FOUND",
+            "message": "Data lahan tidak ditemukan.",
+            "detail": null
+          }
+        },
+        {
+          "status": "error",
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Data lahan tidak valid.",
+            "detail": null
+          }
+        }
+      ]
+    },
+    {
+      "endpoint": "DELETE /api/v1/lahan/{lahan_id}",
+      "deskripsi": "Penghapusan lunak (arsip): lahan tidak tampil lagi, data riwayat dan log tetap tersimpan.",
+      "response": {
+        "status": "success",
+        "data": {
+          "lahan_id": "uuid-lahan-01",
+          "diarsipkan": true
+        }
+      },
+      "response_error": [
+        {
+          "status": "error",
+          "error": {
+            "code": "LAHAN_NOT_FOUND",
+            "message": "Data lahan tidak ditemukan.",
+            "detail": null
+          }
+        }
+      ]
     }
   ]
 }

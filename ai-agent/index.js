@@ -8,6 +8,8 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5000;
 const BACKEND_INTERNAL_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:3001";
+const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY || "dev-internal-key";
+const AGENT_MODE = process.env.AGENT_MODE || "live"; // "mock" atau "live"
 
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
@@ -70,7 +72,7 @@ const BASIS_PENGETAHUAN_PHT = {
 };
 
 // ==========================================
-// 2. DEKLARASI 5 TOOLS (SESUAI 07-ai-agent-tools.json)
+// 2. DEKLARASI TOOLS (SESUAI KONTRAK v1.2)
 // ==========================================
 const toolsDeclaration = [
   {
@@ -140,11 +142,18 @@ const toolsDeclaration = [
 ];
 
 // ==========================================
-// 3. IMPLEMENTASI FUNGSI EKSEKUSI TOOL
+// 3. IMPLEMENTASI FUNGSI EKSEKUSI TOOL (DENGAN X-Internal-Key)
 // ==========================================
 async function eksekusiCekCuaca({ kode_adm4, hari = 3 }) {
   try {
-    const res = await fetch(`${BACKEND_INTERNAL_URL}/internal/v1/cuaca?kode_adm4=${encodeURIComponent(kode_adm4)}&hari=${hari}`);
+    const res = await fetch(
+      `${BACKEND_INTERNAL_URL}/internal/v1/cuaca?kode_adm4=${encodeURIComponent(kode_adm4)}&hari=${hari}`,
+      {
+        headers: {
+          "X-Internal-Key": INTERNAL_API_KEY
+        }
+      }
+    );
     if (res.ok) {
       const json = await res.json();
       if (json?.data) return json.data;
@@ -194,7 +203,14 @@ function eksekusiCariPengetahuan({ query, opt_id = "tidak_dikenali", top_k = 3 }
 
 async function eksekusiAmbilRiwayatLahan({ lahan_id, limit = 5 }) {
   try {
-    const res = await fetch(`${BACKEND_INTERNAL_URL}/internal/v1/lahan/${encodeURIComponent(lahan_id)}/riwayat?limit=${limit}`);
+    const res = await fetch(
+      `${BACKEND_INTERNAL_URL}/internal/v1/lahan/${encodeURIComponent(lahan_id)}/riwayat?limit=${limit}`,
+      {
+        headers: {
+          "X-Internal-Key": INTERNAL_API_KEY
+        }
+      }
+    );
     if (res.ok) {
       const json = await res.json();
       if (json?.data) return json.data;
@@ -219,11 +235,10 @@ function eksekusiUsulkanJadwal({ judul_tugas, tanggal_disarankan, prioritas }) {
 }
 
 // Helper mengambil gambar dari URL ke format inlineData Gemini
-// Helper mengambil gambar dari URL ke format inlineData Gemini
 async function fetchImageAsPart(imageUrl) {
   const response = await fetch(imageUrl, {
     headers: {
-      "User-Agent": "GoTani-AI-Agent/1.0 (https://github.com/RayenDahh/goTani)"
+      "User-Agent": "GoTani-AI-Agent/1.2 (https://github.com/RayenDahh/goTani)"
     }
   });
   if (!response.ok) throw new Error(`Gagal mengunduh gambar (${response.status}): ${response.statusText}`);
@@ -244,19 +259,80 @@ app.post("/agent/diagnosa", async (req, res) => {
   const jejakTool = [];
   try {
     const { konteks_lahan = {}, image_url, catatan_petani = "" } = req.body;
+    const bahasa = konteks_lahan.bahasa === "en" ? "en" : "id";
 
     if (!image_url) {
       return res.status(400).json({
         status: "error",
-        error: { code: "INVALID_REQUEST", message: "image_url wajib diisi.", detail: null }
+        error: {
+          code: "INVALID_REQUEST",
+          message: bahasa === "en" ? "image_url is required." : "image_url wajib diisi.",
+          detail: null
+        }
+      });
+    }
+
+    // MODE MOCK (AGENT_MODE=mock)
+    if (AGENT_MODE === "mock") {
+      return res.json({
+        status: "success",
+        data: {
+          hasil_deteksi: {
+            nama_opt: bahasa === "en" ? "Bacterial Leaf Blight" : "Hawar Daun Bakteri (Kresek)",
+            opt_id: "hawar_daun_bakteri",
+            kategori: "penyakit_bakteri",
+            tingkat_keyakinan: 0.89,
+            status_keyakinan: "tinggi",
+            perlu_foto_ulang: false,
+            pesan_foto_ulang: null,
+            rujuk_penyuluh: false,
+            alasan_rujukan: null
+          },
+          analisis_cuaca: {
+            lokasi: konteks_lahan.lokasi_nama || "Kuningan, Kuningan",
+            kondisi: bahasa === "en" ? "Light Rain" : "Hujan Ringan",
+            suhu_celcius: 25,
+            kelembapan_persen: 86,
+            curah_hujan_mm: 2.8,
+            sumber: "BMKG (Mock)",
+            diperbarui_pada: new Date().toISOString(),
+            dampak_ke_tanaman:
+              bahasa === "en"
+                ? "High humidity accelerates bacterial spread via rain splashes."
+                : "Kelembapan tinggi mempercepat penyebaran bakteri melalui percikan air hujan."
+          },
+          rekomendasi_pht: [
+            bahasa === "en"
+              ? "Drain the field intermittently for 3-4 days to reduce humidity."
+              : "Keringkan lahan secara berkala (sistem intermitten) selama 3-4 hari."
+          ],
+          saran_jadwal_baru: {
+            judul_tugas:
+              bahasa === "en"
+                ? "Drain irrigation channels and re-monitor leaf spots"
+                : "Keringkan saluran irigasi dan pantau ulang bercak daun",
+            tanggal_disarankan: "2026-12-14",
+            prioritas: "tinggi"
+          },
+          jejak_tool: [
+            { tool: "deteksi_gambar", status: "ok", durasi_ms: 12 },
+            { tool: "cek_cuaca", status: "ok", durasi_ms: 5 },
+            { tool: "cari_pengetahuan", status: "ok", durasi_ms: 3 }
+          ]
+        }
       });
     }
 
     const startVision = Date.now();
     const imagePart = await fetchImageAsPart(image_url);
+    const instruksiBahasa =
+      bahasa === "en"
+        ? "ALL output text fields (nama_opt, kondisi, dampak_ke_tanaman, rekomendasi_pht, judul_tugas, pesan_foto_ulang, alasan_rujukan) MUST be written in natural English."
+        : "SELURUH teks output (nama_opt, kondisi, dampak_ke_tanaman, rekomendasi_pht, judul_tugas, pesan_foto_ulang, alasan_rujukan) WAJIB ditulis dalam Bahasa Indonesia yang jelas dan mudah dipahami petani.";
 
-    const promptSistem = `Kamu adalah pakar agronomi dan Pengendalian Hama Terpadu (PHT) tanaman padi di Indonesia.
+    const promptSistem = `Kamu adalah pakar agronomi dan Pengendalian Hama Terpadu (PHT) tanaman padi.
 Tugasmu mendiagnosa penyakit/hama dari foto tanaman padi petani berdasarkan konteks lahan:
+- Bahasa Output: ${bahasa} (${instruksiBahasa})
 - Komoditas: ${konteks_lahan.komoditas || "padi"}
 - Varietas: ${konteks_lahan.varietas || "-"}
 - Fase tanam: ${konteks_lahan.fase_tanam || "vegetatif"}
@@ -273,14 +349,10 @@ ATURAN WAJIB:
     let contents = [
       {
         role: "user",
-        parts: [
-          { text: promptSistem },
-          imagePart
-        ]
+        parts: [{ text: promptSistem }, imagePart]
       }
     ];
 
-    // Loop Tool Calling (maksimal 3 putaran)
     for (let i = 0; i < 3; i++) {
       const response = await ai.models.generateContent({
         model: MODEL_NAME,
@@ -293,9 +365,7 @@ ATURAN WAJIB:
       const candidate = response.candidates?.[0];
       const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
 
-      if (!functionCalls || functionCalls.length === 0) {
-        break;
-      }
+      if (!functionCalls || functionCalls.length === 0) break;
 
       contents.push(candidate.content);
       const toolResponses = [];
@@ -317,31 +387,26 @@ ATURAN WAJIB:
         });
 
         toolResponses.push({
-          functionResponse: {
-            name,
-            response: output
-          }
+          functionResponse: { name, response: output }
         });
       }
 
       contents.push({ role: "user", parts: toolResponses });
     }
 
-    // Catat deteksi_gambar di jejak_tool
     jejakTool.unshift({
       tool: "deteksi_gambar",
       status: "ok",
       durasi_ms: Date.now() - startVision
     });
 
-    // Final Structured Output sesuai kontrak 07-ai-agent-tools.json
     const finalResponse = await ai.models.generateContent({
       model: MODEL_NAME,
       contents: [
         ...contents,
         {
           role: "user",
-          parts: [{ text: "Susun hasil akhir diagnosa dalam format JSON sesuai skema yang ditentukan." }]
+          parts: [{ text: `Susun hasil akhir diagnosa dalam format JSON sesuai skema. Gunakan bahasa: ${bahasa}.` }]
         }
       ],
       config: {
@@ -428,11 +493,44 @@ ATURAN WAJIB:
 app.post("/agent/chat", async (req, res) => {
   try {
     const { konteks_lahan = {}, riwayat_percakapan = [], pesan = "", image_url = null } = req.body;
+    const bahasa = konteks_lahan.bahasa === "en" ? "en" : "id";
 
     if (!pesan && !image_url) {
       return res.status(400).json({
         status: "error",
-        error: { code: "INVALID_REQUEST", message: "Pesan atau gambar harus diisi.", detail: null }
+        error: {
+          code: "INVALID_REQUEST",
+          message: bahasa === "en" ? "Message or image is required." : "Pesan atau gambar harus diisi.",
+          detail: null
+        }
+      });
+    }
+
+    // MODE MOCK (AGENT_MODE=mock)
+    if (AGENT_MODE === "mock") {
+      return res.json({
+        status: "success",
+        data: {
+          balasan: {
+            teks:
+              bahasa === "en"
+                ? "Light rain is forecasted tomorrow morning. It is recommended to postpone fertilization until Monday, December 14, when the weather is clearer."
+                : "Besok pagi diperkirakan hujan ringan. Sebaiknya tunda pemupukan sampai Senin 14 Desember, saat cuaca lebih cerah.",
+            tingkat_keyakinan: null,
+            rujuk_penyuluh: false,
+            aksi_disarankan: [
+              {
+                tipe: "buat_jadwal",
+                data: {
+                  tanggal: "2026-12-14",
+                  aktivitas: bahasa === "en" ? "Follow-up Fertilization II (NPK)" : "Pemupukan Susulan II (NPK Phonska)",
+                  jenis_aktivitas: "pemupukan",
+                  prioritas: "sedang"
+                }
+              }
+            ]
+          }
+        }
       });
     }
 
@@ -440,7 +538,13 @@ app.post("/agent/chat", async (req, res) => {
       .map((r) => `${r.peran === "petani" ? "Petani" : "Asisten"}: ${r.teks}`)
       .join("\n");
 
-    const promptChat = `Kamu adalah Asisten Digital GoTani yang ramah, ringkas, dan praktis membantu petani padi Indonesia.
+    const instruksiBahasa =
+      bahasa === "en"
+        ? "Respond in natural, friendly English."
+        : "Jawab dalam Bahasa Indonesia yang ramah, ringkas, dan praktis.";
+
+    const promptChat = `Kamu adalah Asisten Digital GoTani yang membantu petani padi.
+Instruksi Bahasa: ${instruksiBahasa}
 Konteks lahan petani saat ini:
 - Lahan ID: ${konteks_lahan.lahan_id || "-"}
 - Komoditas: ${konteks_lahan.komoditas || "padi"} (${konteks_lahan.varietas || "-"})
@@ -467,7 +571,6 @@ ATURAN WAJIB:
 
     let contents = [{ role: "user", parts: userParts }];
 
-    // Loop Tool Calling untuk Chat
     for (let i = 0; i < 3; i++) {
       const response = await ai.models.generateContent({
         model: MODEL_NAME,
@@ -480,9 +583,7 @@ ATURAN WAJIB:
       const candidate = response.candidates?.[0];
       const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
 
-      if (!functionCalls || functionCalls.length === 0) {
-        break;
-      }
+      if (!functionCalls || functionCalls.length === 0) break;
 
       contents.push(candidate.content);
       const toolResponses = [];
@@ -504,14 +605,13 @@ ATURAN WAJIB:
       contents.push({ role: "user", parts: toolResponses });
     }
 
-    // Final Structured Output sesuai kontrak 06-asisten-chat.json & 07-ai-agent-tools.json
     const finalChat = await ai.models.generateContent({
       model: MODEL_NAME,
       contents: [
         ...contents,
         {
           role: "user",
-          parts: [{ text: "Berikan balasan akhir dalam JSON sesuai skema." }]
+          parts: [{ text: `Berikan balasan akhir dalam JSON sesuai skema menggunakan bahasa: ${bahasa}.` }]
         }
       ],
       config: {
@@ -577,9 +677,9 @@ ATURAN WAJIB:
 });
 
 app.get("/health", (req, res) => {
-  res.json({ status: "ok", service: "goTani-ai-agent", model: MODEL_NAME });
+  res.json({ status: "ok", service: "goTani-ai-agent", mode: AGENT_MODE, model: MODEL_NAME });
 });
 
 app.listen(PORT, () => {
-  console.log(`AI Agent GoTani berjalan di http://localhost:${PORT}`);
+  console.log(`AI Agent GoTani berjalan di http://localhost:${PORT} [mode: ${AGENT_MODE}]`);
 });
