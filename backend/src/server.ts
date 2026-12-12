@@ -1,4 +1,3 @@
-@'
 import "dotenv/config";
 import cors from "cors";
 import express from "express";
@@ -31,4 +30,3 @@ app.use((_req, res) => {
 app.listen(PORT, () => {
   console.log(`goTani API berjalan di http://localhost:${PORT}`);
 });
-'@ | Set-Content -Path "src\server.ts" -Encoding utf8
