@@ -219,9 +219,14 @@ function eksekusiUsulkanJadwal({ judul_tugas, tanggal_disarankan, prioritas }) {
 }
 
 // Helper mengambil gambar dari URL ke format inlineData Gemini
+// Helper mengambil gambar dari URL ke format inlineData Gemini
 async function fetchImageAsPart(imageUrl) {
-  const response = await fetch(imageUrl);
-  if (!response.ok) throw new Error(`Gagal mengunduh gambar: ${response.statusText}`);
+  const response = await fetch(imageUrl, {
+    headers: {
+      "User-Agent": "GoTani-AI-Agent/1.0 (https://github.com/RayenDahh/goTani)"
+    }
+  });
+  if (!response.ok) throw new Error(`Gagal mengunduh gambar (${response.status}): ${response.statusText}`);
   const arrayBuffer = await response.arrayBuffer();
   const mimeType = response.headers.get("content-type") || "image/jpeg";
   return {
