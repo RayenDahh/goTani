@@ -33,7 +33,7 @@ app.get("/api/v1/health/supabase", async (_req, res) => {
 
     try {
         const response = await fetch(
-            `${supabaseUrl.replace(/\/+$/, "")}/rest/v1/`,
+            `${supabaseUrl.replace(/\/+$/, "")}/auth/v1/health`,
             {
                 headers: {
                     apikey: publishableKey
@@ -44,14 +44,14 @@ app.get("/api/v1/health/supabase", async (_req, res) => {
         if (!response.ok) {
             return res.status(502).json({
                 success: false,
-                message: "Supabase Data API belum bisa diakses",
+                message: "Supabase belum bisa diakses",
                 supabaseStatus: response.status
             });
         }
 
         return res.status(200).json({
             success: true,
-            message: "Koneksi ke Supabase berhasil",
+            message: "Supabase berhasil dijangkau",
             service: "goTani API"
         });
     } catch {
