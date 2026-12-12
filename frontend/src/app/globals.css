@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", system-ui, sans-serif;
+
+  /* Brand Colors */
+  --color-forest-900: #143D22;
+  --color-forest-700: #1E6B38;
+  --color-leaf-500: #2E9E53;
+  --color-sage-200: #C8E6D0;
+  --color-sage-100: #E6F4EA;
+
+  /* Accent Colors */
+  --color-earth-amber: #D97706;
+  --color-amber-soft: #FEF3C7;
+  --color-sky-blue: #0284C7;
+  --color-sky-soft: #E0F2FE;
+  --color-danger-red: #DC2626;
+  --color-danger-soft: #FEE2E2;
+
+  /* Surface & Text Colors */
+  --color-surface-bg: #F6F8F4;
+  --color-surface-card: #FFFFFF;
+  --color-surface-border: #E2E8DF;
+  --color-text-primary: #162619;
+  --color-text-secondary: #546658;
+  --color-text-muted: #859689;
+
+  /* Elevation Shadows */
+  --shadow-card-soft: 0px 4px 14px 0px rgba(20, 61, 33, 0.06);
+  --shadow-floating-nav: 0px 8px 24px 0px rgba(20, 61, 33, 0.14);
+}
+
+html,
+body {
+  background-color: #F6F8F4;
+  color: #162619;
+  font-family: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: #C8E6D0;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
