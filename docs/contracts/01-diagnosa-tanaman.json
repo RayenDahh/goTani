@@ -1,39 +1,124 @@
 {
-  "endpoint": "POST /api/v1/diagnosa",
-  "request": {
-    "user_id": "uuid-petani-01",
-    "lahan_id": "uuid-lahan-01",
-    "image_url": "https://supabase.co/storage/v1/object/public/padi/sampel-01.jpg",
-    "fase_tanam": "Vegetatif (35 HST)",
-    "catatan_petani": "Daun menguning dari ujung dan menggulung"
+  "_meta": {
+    "versi": "1.1",
+    "deskripsi": "Diagnosa penyakit/hama dari foto. Alur: foto, deteksi, cek cuaca dan fase tanam, rekomendasi PHT, simpan riwayat.",
+    "pemilik": "Backend (endpoint), AI Engineer (isi hasil)",
+    "rujukan": "00-konvensi-dan-enum.json"
   },
-  "response": {
-    "status": "success",
-    "data": {
-      "diagnosa_id": "uuid-diag-99",
-      "hasil_deteksi": {
-        "nama_opt": "Hawar Daun Bakteri (Kresek)",
-        "kategori": "Penyakit Bakteri",
-        "tingkat_keyakinan": 0.89,
-        "status_kepercayaan": "tinggi",
-        "perlu_foto_ulang": false,
-        "pesan_foto_ulang": null
+  "endpoints": [
+    {
+      "endpoint": "POST /api/v1/diagnosa",
+      "request": {
+        "lahan_id": "uuid-lahan-01",
+        "image_url": "https://<project>.supabase.co/storage/v1/object/sign/padi/sampel-01.jpg?token=...",
+        "fase_tanam": "vegetatif",
+        "usia_hst": 36,
+        "catatan_petani": "Daun menguning dari ujung dan menggulung"
       },
-      "analisis_cuaca": {
-        "lokasi": "Cigugur, Kuningan",
-        "kondisi_saat_ini": "Hujan Ringan, Kelembapan 87%",
-        "dampak_ke_tanaman": "Kelembapan tinggi mempercepat penyebaran bakteri melalui percikan air hujan."
-      },
-      "rekomendasi_pht": [
-        "Keringkan lahan secara berkala (sistem intermitten) selama 3-4 hari.",
-        "Tunda pemupukan Urea (Nitrogen) karena membuat daun lunak dan rentan infeksi.",
-        "Jika serangan meluas, konsultasikan penggunaan bakterisida berbahan aktif tembaga dengan PPL setempat."
+      "catatan_request": [
+        "fase_tanam dan usia_hst opsional. Jika null, backend mengisi dari data lahan.",
+        "image_url sebaiknya signed URL (bucket privat)."
       ],
-      "saran_jadwal_baru": {
-        "judul_tugas": "Keringkan saluran irigasi & pantau ulang bercak daun",
-        "tanggal_disarankan": "2026-12-14",
-        "prioritas": "tinggi"
-      }
+      "response": {
+        "status": "success",
+        "data": {
+          "diagnosa_id": "uuid-diag-99",
+          "tanggal": "2026-12-12",
+          "hasil_deteksi": {
+            "nama_opt": "Hawar Daun Bakteri (Kresek)",
+            "opt_id": "hawar_daun_bakteri",
+            "kategori": "penyakit_bakteri",
+            "tingkat_keyakinan": 0.89,
+            "status_keyakinan": "tinggi",
+            "perlu_foto_ulang": false,
+            "pesan_foto_ulang": null,
+            "rujuk_penyuluh": false,
+            "alasan_rujukan": null
+          },
+          "analisis_cuaca": {
+            "lokasi": "Kuningan, Kuningan",
+            "kondisi": "Hujan Ringan",
+            "suhu_celcius": 25,
+            "kelembapan_persen": 86,
+            "curah_hujan_mm": 2.8,
+            "sumber": "BMKG",
+            "diperbarui_pada": "2026-12-12T13:00:00+07:00",
+            "dampak_ke_tanaman": "Kelembapan tinggi mempercepat penyebaran bakteri melalui percikan air hujan."
+          },
+          "rekomendasi_pht": [
+            "Keringkan lahan secara berkala (sistem intermitten) selama 3-4 hari.",
+            "Tunda pemupukan Urea (Nitrogen) karena membuat daun lunak dan rentan infeksi.",
+            "Jika serangan meluas, konsultasikan penggunaan bakterisida dengan PPL setempat."
+          ],
+          "saran_jadwal_baru": {
+            "judul_tugas": "Keringkan saluran irigasi dan pantau ulang bercak daun",
+            "tanggal_disarankan": "2026-12-14",
+            "prioritas": "tinggi"
+          },
+          "disclaimer": "Hasil ini bantuan AI dan bukan pengganti penyuluh. Untuk dosis pestisida, konsultasikan dengan PPL setempat."
+        }
+      },
+      "response_contoh_keyakinan_rendah": {
+        "status": "success",
+        "data": {
+          "diagnosa_id": "uuid-diag-100",
+          "tanggal": "2026-12-12",
+          "hasil_deteksi": {
+            "nama_opt": "Tidak dapat dipastikan",
+            "opt_id": "tidak_dikenali",
+            "kategori": "tidak_dikenali",
+            "tingkat_keyakinan": 0.41,
+            "status_keyakinan": "rendah",
+            "perlu_foto_ulang": true,
+            "pesan_foto_ulang": "Foto kurang jelas. Mohon foto ulang daun yang bergejala dari jarak dekat dengan cahaya cukup.",
+            "rujuk_penyuluh": true,
+            "alasan_rujukan": "Keyakinan di bawah 0.50. Konsultasikan dengan PPL setempat."
+          },
+          "analisis_cuaca": {
+            "lokasi": "Kuningan, Kuningan",
+            "kondisi": "Hujan Ringan",
+            "suhu_celcius": 25,
+            "kelembapan_persen": 86,
+            "curah_hujan_mm": 2.8,
+            "sumber": "BMKG",
+            "diperbarui_pada": "2026-12-12T13:00:00+07:00",
+            "dampak_ke_tanaman": "Kelembapan tinggi mempercepat penyebaran bakteri melalui percikan air hujan."
+          },
+          "rekomendasi_pht": [],
+          "saran_jadwal_baru": null,
+          "disclaimer": "Hasil ini bantuan AI dan bukan pengganti penyuluh."
+        }
+      },
+      "response_contoh_cuaca_gagal": {
+        "catatan": "Jika BMKG gagal, respons tetap sukses dan analisis_cuaca bernilai null.",
+        "data.analisis_cuaca": null
+      },
+      "response_error": [
+        {
+          "status": "error",
+          "error": {
+            "code": "IMAGE_UNREADABLE",
+            "message": "Foto tidak bisa dibaca. Mohon kirim ulang.",
+            "detail": null
+          }
+        },
+        {
+          "status": "error",
+          "error": {
+            "code": "LAHAN_NOT_FOUND",
+            "message": "Data lahan tidak ditemukan.",
+            "detail": null
+          }
+        },
+        {
+          "status": "error",
+          "error": {
+            "code": "AI_UNAVAILABLE",
+            "message": "Layanan diagnosa sedang sibuk. Coba lagi sebentar.",
+            "detail": null
+          }
+        }
+      ]
     }
-  }
+  ]
 }

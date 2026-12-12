@@ -1,0 +1,168 @@
+{
+  "_meta": {
+    "versi": "1.1",
+    "deskripsi": "Sumber kebenaran tunggal untuk konvensi, enum, ambang keyakinan, dan kode error. Semua kontrak lain merujuk ke file ini."
+  },
+  "format_respons": {
+    "sukses": {
+      "status": "success",
+      "data": {}
+    },
+    "gagal": {
+      "status": "error",
+      "error": {
+        "code": "STRING_KODE_ERROR",
+        "message": "Pesan bahasa Indonesia yang aman ditampilkan ke petani",
+        "detail": null
+      }
+    }
+  },
+  "konvensi": {
+    "auth": "Header Authorization: Bearer <JWT Supabase>. user_id diambil dari token, TIDAK dikirim di body.",
+    "tanggal": "YYYY-MM-DD",
+    "waktu": "ISO 8601 dengan zona, contoh 2026-12-12T13:00:00+07:00",
+    "id": "UUID v4. Contoh di kontrak memakai placeholder seperti uuid-lahan-01.",
+    "null": "Field tanpa nilai tetap dikirim dengan nilai null, tidak dihilangkan.",
+    "bahasa": "id (Indonesia) untuk semua teks yang tampil ke petani",
+    "satuan": {
+      "luas_lahan": "m2 saat input, hektar saat tampil (1 ha = 10000 m2)",
+      "suhu": "derajat Celcius",
+      "curah_hujan": "mm",
+      "kelembapan": "persen 0-100",
+      "tingkat_keyakinan": "desimal 0.0-1.0"
+    },
+    "penamaan": "snake_case, bahasa Indonesia, konsisten di semua kontrak"
+  },
+  "ambang_keyakinan": {
+    "tinggi": ">= 0.80",
+    "sedang": "0.50 - 0.79",
+    "rendah": "< 0.50",
+    "perilaku": {
+      "tinggi": "Tampilkan hasil dan rekomendasi PHT.",
+      "sedang": "Tampilkan hasil dengan peringatan, sarankan foto tambahan.",
+      "rendah": "perlu_foto_ulang = true dan rujuk_penyuluh = true. Jangan beri rekomendasi tindakan."
+    }
+  },
+  "aturan_keamanan": [
+    "Agen TIDAK memberi dosis atau takaran pestisida. Selalu arahkan ke PPL/penyuluh setempat.",
+    "Setiap hasil diagnosa wajib memuat tingkat_keyakinan dan disclaimer.",
+    "Saat ragu (keyakinan rendah atau foto buruk), minta foto tambahan atau rujuk ke penyuluh."
+  ],
+  "enum": {
+    "opt_id": [
+      "sehat",
+      "blast",
+      "hawar_daun_bakteri",
+      "bercak_coklat",
+      "tungro",
+      "wereng_coklat",
+      "penggerek_batang",
+      "keong_mas",
+      "tidak_dikenali"
+    ],
+    "kategori_opt": [
+      "penyakit_jamur",
+      "penyakit_bakteri",
+      "penyakit_virus",
+      "hama",
+      "sehat",
+      "tidak_dikenali"
+    ],
+    "fase_tanam": [
+      "persemaian",
+      "vegetatif",
+      "primordia",
+      "bunting",
+      "berbunga",
+      "pengisian_bulir",
+      "pemasakan",
+      "panen"
+    ],
+    "status_keyakinan": [
+      "tinggi",
+      "sedang",
+      "rendah"
+    ],
+    "prioritas": [
+      "rendah",
+      "sedang",
+      "tinggi"
+    ],
+    "sumber_jadwal": [
+      "fase_tanam",
+      "diagnosa_ai",
+      "asisten_chat",
+      "manual"
+    ],
+    "jenis_aktivitas": [
+      "tanam",
+      "pemupukan",
+      "penyemprotan",
+      "pengairan",
+      "penyiangan",
+      "pemantauan",
+      "panen",
+      "lainnya"
+    ],
+    "status_penanganan": [
+      "baru",
+      "dalam_pemantauan",
+      "selesai",
+      "dirujuk"
+    ],
+    "catatan": "Daftar opt_id adalah daftar awal. Final-kan bersama dataset dan validasi dengan penyuluh."
+  },
+  "kode_error": [
+    {
+      "code": "UNAUTHORIZED",
+      "http": 401,
+      "arti": "Token tidak ada atau tidak valid"
+    },
+    {
+      "code": "FORBIDDEN",
+      "http": 403,
+      "arti": "Data bukan milik pengguna"
+    },
+    {
+      "code": "VALIDATION_ERROR",
+      "http": 422,
+      "arti": "Format request salah",
+      "detail": "berisi daftar field yang salah"
+    },
+    {
+      "code": "LAHAN_NOT_FOUND",
+      "http": 404,
+      "arti": "lahan_id tidak ditemukan"
+    },
+    {
+      "code": "JADWAL_NOT_FOUND",
+      "http": 404,
+      "arti": "jadwal_id tidak ditemukan"
+    },
+    {
+      "code": "IMAGE_UNREADABLE",
+      "http": 422,
+      "arti": "Foto tidak bisa dibaca atau terlalu gelap/buram"
+    },
+    {
+      "code": "WEATHER_UNAVAILABLE",
+      "http": 200,
+      "arti": "BMKG gagal. Respons tetap dikirim, analisis_cuaca bernilai null"
+    },
+    {
+      "code": "AI_UNAVAILABLE",
+      "http": 503,
+      "arti": "Layanan agen/Gemini tidak tersedia"
+    },
+    {
+      "code": "RATE_LIMITED",
+      "http": 429,
+      "arti": "Terlalu banyak permintaan"
+    },
+    {
+      "code": "INTERNAL_ERROR",
+      "http": 500,
+      "arti": "Kesalahan server"
+    }
+  ]
+}

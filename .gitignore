@@ -1,6 +1,43 @@
+feat/ai-gemini
 .env
 *.env
 node_modules/
 __pycache__/
 venv/
 .venv/
+
+# Rahasia
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node
+node_modules/
+dist/
+build/
+.next/
+
+# Dataset dan bobot model (jangan di-commit, simpan di Drive/Supabase Storage)
+data/
+datasets/
+*.pt
+*.pth
+*.onnx
+*.safetensors
+
+# Supabase lokal
+supabase/.temp/
+supabase/.branches/
+
+# Editor dan OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+main

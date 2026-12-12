@@ -1,38 +1,89 @@
 {
-  "endpoint": "GET /api/v1/dashboard?lahan_id=uuid-lahan-01",
-  "response": {
-    "status": "success",
-    "data": {
-      "info_lahan": {
-        "nama_lahan": "Sawah Blok Kidul",
-        "komoditas": "Padi Ciherang",
-        "luas_hektar": 0.5,
-        "tanggal_tanam": "2026-11-06",
-        "usia_tanaman_hst": 35,
-        "fase_saat_ini": "Vegetatif Maksimum"
+  "_meta": {
+    "versi": "1.1",
+    "deskripsi": "Data halaman utama: info lahan, cuaca, prakiraan, dan jadwal.",
+    "pemilik": "Backend",
+    "rujukan": "00-konvensi-dan-enum.json"
+  },
+  "endpoints": [
+    {
+      "endpoint": "GET /api/v1/dashboard?lahan_id=uuid-lahan-01",
+      "response": {
+        "status": "success",
+        "data": {
+          "info_lahan": {
+            "lahan_id": "uuid-lahan-01",
+            "nama_lahan": "Sawah Blok Kidul",
+            "komoditas": "padi",
+            "varietas": "Ciherang",
+            "luas_hektar": 0.5,
+            "tanggal_tanam": "2026-11-06",
+            "usia_hst": 36,
+            "fase_saat_ini": "vegetatif",
+            "fase_label": "Vegetatif Maksimum",
+            "estimasi_panen": "2027-02-19"
+          },
+          "cuaca_hari_ini": {
+            "kondisi": "Hujan Ringan",
+            "suhu_celcius": 25,
+            "kelembapan_persen": 86,
+            "curah_hujan_mm": 2.8,
+            "peringatan_ai": "Hujan diperkirakan sepanjang sore. Tunda penyemprotan pupuk daun atau pestisida sampai cuaca cerah karena bisa tercuci hujan.",
+            "sumber": "BMKG",
+            "diperbarui_pada": "2026-12-12T13:00:00+07:00"
+          },
+          "prakiraan_mendatang": [
+            {
+              "tanggal": "2026-12-13",
+              "kondisi": "Hujan Ringan",
+              "suhu_min_celcius": 22,
+              "suhu_max_celcius": 27,
+              "curah_hujan_mm": 10.7
+            },
+            {
+              "tanggal": "2026-12-14",
+              "kondisi": "Cerah Berawan, hujan ringan sore",
+              "suhu_min_celcius": 21,
+              "suhu_max_celcius": 27,
+              "curah_hujan_mm": 6.2
+            }
+          ],
+          "jadwal_mendatang": [
+            {
+              "jadwal_id": "uuid-jdw-01",
+              "tanggal": "2026-12-12",
+              "aktivitas": "Pemupukan Susulan II (NPK Phonska)",
+              "jenis_aktivitas": "pemupukan",
+              "sumber": "fase_tanam",
+              "prioritas": "sedang",
+              "status_selesai": false
+            },
+            {
+              "jadwal_id": "uuid-jdw-02",
+              "tanggal": "2026-12-14",
+              "aktivitas": "Cek ulang gejala Hawar Daun Bakteri",
+              "jenis_aktivitas": "pemantauan",
+              "sumber": "diagnosa_ai",
+              "prioritas": "tinggi",
+              "status_selesai": false
+            }
+          ]
+        }
       },
-      "cuaca_hari_ini": {
-        "suhu_celcius": 26,
-        "kondisi": "Berawan tebal, potensi hujan sore",
-        "kelembapan_persen": 82,
-        "peringatan_ai": "Tunda penyemprotan pupuk daun atau pestisida sore ini karena berpotensi tercuci hujan."
-      },
-      "jadwal_mendatang": [
+      "catatan": [
+        "prakiraan_mendatang dihitung backend dari data BMKG 3-jam (suhu min/max dan total curah hujan per hari lokal).",
+        "Jika BMKG gagal: cuaca_hari_ini dan prakiraan_mendatang bernilai null, bagian lain tetap dikirim."
+      ],
+      "response_error": [
         {
-          "jadwal_id": "uuid-jdw-01",
-          "tanggal": "2026-12-12",
-          "aktivitas": "Pemupukan Susulan II (NPK Phonska)",
-          "sumber": "Rekomendasi Fase Tanam",
-          "status_selesai": false
-        },
-        {
-          "jadwal_id": "uuid-jdw-02",
-          "tanggal": "2026-12-14",
-          "aktivitas": "Cek ulang gejala Hawar Daun Bakteri",
-          "sumber": "Hasil Diagnosa AI",
-          "status_selesai": false
+          "status": "error",
+          "error": {
+            "code": "LAHAN_NOT_FOUND",
+            "message": "Data lahan tidak ditemukan.",
+            "detail": null
+          }
         }
       ]
     }
-  }
+  ]
 }
