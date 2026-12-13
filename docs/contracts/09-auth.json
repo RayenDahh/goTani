@@ -1,0 +1,119 @@
+{
+  "_meta": {
+    "versi": "1.2",
+    "deskripsi": "Alur autentikasi dan keamanan data. Login dikerjakan lewat SDK Supabase Auth, bukan endpoint /api/v1.",
+    "pemilik": "Backend (konfigurasi), Frontend (UI dan SDK)",
+    "rujukan": "00-konvensi-dan-enum.json"
+  },
+  "metode_masuk": [
+    "google",
+    "email_password"
+  ],
+  "catatan": "Opsi masuk WhatsApp dihapus. Hanya Google dan email + password.",
+  "alur_daftar_email": [
+    "Frontend: pengguna mengisi nama, email, password, konfirmasi password.",
+    "Frontend: validasi (lihat aturan_password). Konfirmasi password TIDAK dikirim ke server.",
+    "Frontend: panggil Supabase signUp(email, password) dengan metadata nama_lengkap.",
+    "Supabase: membuat user. Trigger database membuat baris profil otomatis.",
+    "Frontend: arahkan ke halaman utama (atau tambah lahan jika belum punya lahan)."
+  ],
+  "alur_masuk_google": [
+    "Frontend: tombol Masuk dengan Google memanggil Supabase signInWithOAuth(provider google).",
+    "Google: pengguna memilih akun, lalu kembali ke redirect URI aplikasi.",
+    "Supabase: membuat atau memakai user yang ada. Trigger membuat profil jika belum ada (nama_lengkap dan foto_url dari akun Google).",
+    "Frontend: ambil sesi dari SDK dan lanjut seperti login biasa."
+  ],
+  "aturan_password": {
+    "panjang_minimum": 8,
+    "validasi_frontend": [
+      "Minimal 8 karakter",
+      "Password dan konfirmasi harus sama",
+      "Tampilkan pesan kesalahan per aturan"
+    ],
+    "catatan": "Aturan akhir (minimum, kekuatan) diatur di Supabase Auth. Frontend menyamakan pesan dengan error Supabase."
+  },
+  "konfirmasi_email": {
+    "selama_demo": "dimatikan agar alur daftar lancar",
+    "produksi": "aktifkan",
+    "keputusan_oleh": "Project Lead"
+  },
+  "token": {
+    "dikirim_sebagai": "Authorization: Bearer <access_token>",
+    "pembaruan_sesi": "otomatis oleh SDK Supabase",
+    "penyimpanan": "dikelola SDK Supabase. Jangan menyimpan password di localStorage."
+  },
+  "profil_otomatis": {
+    "pemicu": "insert pada auth.users",
+    "isi_awal": {
+      "user_id": "id user",
+      "email": "email",
+      "nama_lengkap": "dari metadata (atau akun Google)",
+      "bahasa": "id",
+      "metode_masuk": "google atau email"
+    }
+  },
+  "row_level_security": {
+    "prinsip": "Setiap pengguna hanya boleh membaca dan mengubah data miliknya. Wajib aktif di semua tabel data pengguna.",
+    "tabel": [
+      {
+        "nama": "profil",
+        "aturan": "user_id = auth.uid()"
+      },
+      {
+        "nama": "lahan",
+        "aturan": "user_id = auth.uid()"
+      },
+      {
+        "nama": "jadwal",
+        "aturan": "user_id = auth.uid()"
+      },
+      {
+        "nama": "log_aktivitas",
+        "aturan": "user_id = auth.uid()"
+      },
+      {
+        "nama": "diagnosa",
+        "aturan": "user_id = auth.uid()"
+      },
+      {
+        "nama": "percakapan",
+        "aturan": "user_id = auth.uid()"
+      }
+    ],
+    "storage": "Bucket padi bersifat privat. Path berkas diawali <user_id>/ dan hanya pemilik yang boleh baca/tulis. Gunakan signed URL.",
+    "pengujian": "Uji dengan dua akun: akun B tidak boleh melihat atau mengubah data akun A."
+  },
+  "google_oauth": {
+    "pemilik_akun_google_cloud": "akun tim (bukan akun pribadi satu anggota)",
+    "langkah": [
+      "Buat OAuth Client ID (Web application) di Google Cloud Console.",
+      "Tambahkan Authorized redirect URI dari Supabase (tertera di dashboard Supabase bagian Auth > Providers > Google).",
+      "Isi Client ID dan Client Secret di dashboard Supabase. Jangan commit ke repo.",
+      "Di Supabase Auth > URL Configuration, daftarkan Site URL dan Redirect URLs aplikasi."
+    ],
+    "redirect_url_aplikasi": [
+      "http://localhost:5173/<rute-callback-frontend>",
+      "<alamat-deploy>/<rute-callback-frontend>"
+    ],
+    "catatan": "Sesuaikan rute callback dengan rute di frontend. Cek dokumentasi Supabase dan Google untuk detail terbaru."
+  },
+  "error_umum_supabase": [
+    {
+      "kode": "invalid_credentials",
+      "tampilkan": "Email atau password salah."
+    },
+    {
+      "kode": "user_already_exists",
+      "tampilkan": "Email sudah terdaftar."
+    },
+    {
+      "kode": "weak_password",
+      "tampilkan": "Password terlalu lemah."
+    },
+    {
+      "kode": "email_not_confirmed",
+      "tampilkan": "Email belum dikonfirmasi."
+    }
+  ],
+  "catatan_error": "Nama kode error mengikuti Supabase Auth. Verifikasi di dokumentasi versi SDK yang dipakai."
+}

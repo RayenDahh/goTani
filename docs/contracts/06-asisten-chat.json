@@ -1,9 +1,10 @@
 {
   "_meta": {
-    "versi": "1.1",
+    "versi": "1.2",
     "deskripsi": "Tanya jawab dengan asisten digital (survei no. 10). Asisten boleh mengusulkan jadwal, tetapi jadwal baru tersimpan setelah petani menerima (lihat 05-jadwal).",
     "pemilik": "Backend (endpoint), AI Engineer (balasan)",
-    "rujukan": "00-konvensi-dan-enum.json"
+    "rujukan": "00-konvensi-dan-enum.json",
+    "catatan_bahasa": "Bahasa teks respons (rekomendasi, balasan, disclaimer) mengikuti profil.bahasa pengguna."
   },
   "endpoints": [
     {

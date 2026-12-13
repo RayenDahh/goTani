@@ -1,0 +1,82 @@
+{
+  "_meta": {
+    "versi": "1.2",
+    "deskripsi": "Profil pengguna dan pengaturan (bahasa). Profil dibuat otomatis saat daftar (lihat 09-auth.json).",
+    "pemilik": "Backend, Frontend (Pengaturan, Edit Profil)",
+    "rujukan": "00-konvensi-dan-enum.json"
+  },
+  "endpoints": [
+    {
+      "endpoint": "GET /api/v1/profil",
+      "response": {
+        "status": "success",
+        "data": {
+          "user_id": "uuid-user-01",
+          "email": "budi@example.com",
+          "nama_lengkap": "Pak Budi",
+          "nomor_telepon": "081234567890",
+          "bahasa": "id",
+          "foto_url": null,
+          "metode_masuk": "email",
+          "dibuat_pada": "2026-11-05T09:00:00+07:00"
+        }
+      },
+      "response_error": [
+        {
+          "status": "error",
+          "error": {
+            "code": "PROFIL_NOT_FOUND",
+            "message": "Profil tidak ditemukan.",
+            "detail": null
+          }
+        }
+      ]
+    },
+    {
+      "endpoint": "PATCH /api/v1/profil",
+      "request": {
+        "nama_lengkap": "Budi Santoso",
+        "nomor_telepon": "081234567890",
+        "bahasa": "en",
+        "foto_url": null
+      },
+      "catatan_request": [
+        "Semua field opsional. Hanya field yang dikirim yang diubah.",
+        "email dan metode_masuk tidak bisa diubah lewat endpoint ini.",
+        "bahasa: id atau en. Menjadi bahasa UI dan bahasa jawaban AI.",
+        "foto_url diisi setelah foto diunggah ke Supabase Storage (path diawali user_id)."
+      ],
+      "response": {
+        "status": "success",
+        "data": {
+          "user_id": "uuid-user-01",
+          "email": "budi@example.com",
+          "nama_lengkap": "Budi Santoso",
+          "nomor_telepon": "081234567890",
+          "bahasa": "en",
+          "foto_url": null,
+          "metode_masuk": "email",
+          "dibuat_pada": "2026-11-05T09:00:00+07:00"
+        }
+      },
+      "response_error": [
+        {
+          "status": "error",
+          "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Data profil tidak valid.",
+            "detail": null
+          }
+        },
+        {
+          "status": "error",
+          "error": {
+            "code": "PROFIL_NOT_FOUND",
+            "message": "Profil tidak ditemukan.",
+            "detail": null
+          }
+        }
+      ]
+    }
+  ]
+}
