@@ -5,6 +5,7 @@ import profilRoutes from "./routes/profil.routes.js";
 import lahanRoutes from "./routes/lahan.routes.js";
 import wilayahRoutes from "./routes/wilayah.routes.js";
 import jadwalRoutes from "./routes/jadwal.routes.js";
+import riwayatRoutes from "./routes/riwayat.routes.js";
 
 const app = express();
 
@@ -70,6 +71,7 @@ app.use("/api/v1/profil", profilRoutes);
 app.use("/api/v1/lahan", lahanRoutes);
 app.use("/api/v1/wilayah", wilayahRoutes);
 app.use("/api/v1/jadwal", jadwalRoutes);
+app.use("/api/v1", riwayatRoutes);
 
 app.use((_req, res) => {
     res.status(404).json({
