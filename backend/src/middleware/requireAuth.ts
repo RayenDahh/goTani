@@ -15,6 +15,7 @@ import type {
 export interface AuthContext {
     userId: string;
     email: string | null;
+    accessToken: string;
     supabase: ReturnType<typeof createContextClient<any>>;
 }
 
@@ -141,6 +142,7 @@ export const requireAuth: RequestHandler = async (
         authenticatedReq.authContext = {
             userId: auth.userClaims.id,
             email: auth.userClaims.email ?? null,
+            accessToken: auth.token,
             supabase
         };
 
