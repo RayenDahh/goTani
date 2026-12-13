@@ -2,6 +2,8 @@ import "dotenv/config";
 import cors from "cors";
 import express from "express";
 import profilRoutes from "./routes/profil.routes.js";
+import lahanRoutes from "./routes/lahan.routes.js";
+import wilayahRoutes from "./routes/wilayah.routes.js";
 
 const app = express();
 
@@ -64,6 +66,8 @@ app.get("/api/v1/health/supabase", async (_req, res) => {
 });
 
 app.use("/api/v1/profil", profilRoutes);
+app.use("/api/v1/lahan", lahanRoutes);
+app.use("/api/v1/wilayah", wilayahRoutes);
 
 app.use((_req, res) => {
     res.status(404).json({
