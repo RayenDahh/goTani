@@ -1,20 +1,73 @@
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
+import { timingSafeEqual } from "node:crypto";
 import { GoogleGenAI, Type } from "@google/genai";
 
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const BACKEND_INTERNAL_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:3001";
-const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY || "dev-internal-key";
-const AGENT_MODE = process.env.AGENT_MODE || "live"; // "mock" atau "live"
+const BACKEND_INTERNAL_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:4000";
+const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY;
+const AGENT_MODE = process.env.AGENT_MODE || "mock"; // "mock" atau "live"
 
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
+// ==========================================
+// AUTENTIKASI INTERNAL BACKEND
+// ==========================================
+function requireAgentAccess(req, res, next) {
+  const providedKey = req.get("X-Internal-Key") || "";
+  const authorization = req.get("Authorization") || "";
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const expectedBuffer = Buffer.from(INTERNAL_API_KEY, "utf8");
+  const providedBuffer = Buffer.from(providedKey, "utf8");
+
+  const validKey =
+    expectedBuffer.length === providedBuffer.length &&
+    timingSafeEqual(expectedBuffer, providedBuffer);
+
+  if (!validKey) {
+    return res.status(401).json({
+      status: "error",
+      error: {
+        code: "UNAUTHORIZED",
+        message: "Akses internal tidak diizinkan.",
+        detail: null
+      }
+    });
+  }
+
+  if (!/^Bearer\s+\S+$/i.test(authorization)) {
+    return res.status(401).json({
+      status: "error",
+      error: {
+        code: "UNAUTHORIZED",
+        message: "Token pengguna tidak tersedia.",
+        detail: null
+      }
+    });
+  }
+
+  return next();
+}
+
+if (!["mock", "live"].includes(AGENT_MODE)) {
+  throw new Error("AGENT_MODE harus bernilai mock atau live.");
+}
+
+if (!INTERNAL_API_KEY) {
+  throw new Error("INTERNAL_API_KEY belum dikonfigurasi.");
+}
+
+if (AGENT_MODE === "live" && !process.env.GEMINI_API_KEY) {
+  throw new Error("GEMINI_API_KEY wajib tersedia pada mode live.");
+}
+
+const ai = AGENT_MODE === "live"
+  ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
+  : null;
 const MODEL_NAME = "gemini-3.5-flash-lite";
 
 // ==========================================
@@ -144,13 +197,14 @@ const toolsDeclaration = [
 // ==========================================
 // 3. IMPLEMENTASI FUNGSI EKSEKUSI TOOL (DENGAN X-Internal-Key)
 // ==========================================
-async function eksekusiCekCuaca({ kode_adm4, hari = 3 }) {
+async function eksekusiCekCuaca({ kode_adm4, hari = 3 }, authorization) {
   try {
     const res = await fetch(
       `${BACKEND_INTERNAL_URL}/internal/v1/cuaca?kode_adm4=${encodeURIComponent(kode_adm4)}&hari=${hari}`,
       {
         headers: {
-          "X-Internal-Key": INTERNAL_API_KEY
+          "X-Internal-Key": INTERNAL_API_KEY,
+          "Authorization": authorization
         }
       }
     );
@@ -201,13 +255,14 @@ function eksekusiCariPengetahuan({ query, opt_id = "tidak_dikenali", top_k = 3 }
   return { hasil: hasil.slice(0, top_k) };
 }
 
-async function eksekusiAmbilRiwayatLahan({ lahan_id, limit = 5 }) {
+async function eksekusiAmbilRiwayatLahan({ lahan_id, limit = 5 }, authorization) {
   try {
     const res = await fetch(
       `${BACKEND_INTERNAL_URL}/internal/v1/lahan/${encodeURIComponent(lahan_id)}/riwayat?limit=${limit}`,
       {
         headers: {
-          "X-Internal-Key": INTERNAL_API_KEY
+          "X-Internal-Key": INTERNAL_API_KEY,
+          "Authorization": authorization
         }
       }
     );
@@ -255,7 +310,7 @@ async function fetchImageAsPart(imageUrl) {
 // ==========================================
 // 4. ENDPOINT 1: POST /agent/diagnosa
 // ==========================================
-app.post("/agent/diagnosa", async (req, res) => {
+app.post("/agent/diagnosa", requireAgentAccess, async (req, res) => {
   const jejakTool = [];
   try {
     const { konteks_lahan = {}, image_url, catatan_petani = "" } = req.body;
@@ -375,9 +430,9 @@ ATURAN WAJIB:
         const t0 = Date.now();
         let output = {};
 
-        if (name === "cek_cuaca") output = await eksekusiCekCuaca(args);
+        if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
         else if (name === "cari_pengetahuan") output = eksekusiCariPengetahuan(args);
-        else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args);
+        else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
         else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
 
         jejakTool.push({
@@ -490,7 +545,7 @@ ATURAN WAJIB:
 // ==========================================
 // 5. ENDPOINT 2: POST /agent/chat (Asisten Tanya Jawab)
 // ==========================================
-app.post("/agent/chat", async (req, res) => {
+app.post("/agent/chat", requireAgentAccess, async (req, res) => {
   try {
     const { konteks_lahan = {}, riwayat_percakapan = [], pesan = "", image_url = null } = req.body;
     const bahasa = konteks_lahan.bahasa === "en" ? "en" : "id";
@@ -592,9 +647,9 @@ ATURAN WAJIB:
         const { name, args } = part.functionCall;
         let output = {};
 
-        if (name === "cek_cuaca") output = await eksekusiCekCuaca(args);
+        if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
         else if (name === "cari_pengetahuan") output = eksekusiCariPengetahuan(args);
-        else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args);
+        else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
         else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
 
         toolResponses.push({
