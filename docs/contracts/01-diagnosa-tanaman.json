@@ -1,9 +1,10 @@
 {
   "_meta": {
-    "versi": "1.1",
+    "versi": "1.2",
     "deskripsi": "Diagnosa penyakit/hama dari foto. Alur: foto, deteksi, cek cuaca dan fase tanam, rekomendasi PHT, simpan riwayat.",
     "pemilik": "Backend (endpoint), AI Engineer (isi hasil)",
-    "rujukan": "00-konvensi-dan-enum.json"
+    "rujukan": "00-konvensi-dan-enum.json",
+    "catatan_bahasa": "Bahasa teks respons (rekomendasi, balasan, disclaimer) mengikuti profil.bahasa pengguna."
   },
   "endpoints": [
     {
