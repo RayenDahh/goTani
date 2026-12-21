@@ -3,7 +3,7 @@ export interface CuacaSaatIni {
     kondisi: string;
     suhu_celcius: number;
     kelembapan_persen: number;
-    curah_hujan_mm: number;
+    curah_hujan_mm: number | null;
 }
 
 export interface PrakiraanCuaca {
@@ -11,7 +11,7 @@ export interface PrakiraanCuaca {
     kondisi: string;
     suhu_min_celcius: number;
     suhu_max_celcius: number;
-    curah_hujan_mm: number;
+    curah_hujan_mm: number | null;
 }
 
 export interface DataCuacaBMKG {
@@ -26,7 +26,7 @@ interface BMKGForecast {
     tanggal: string;
     suhu: number;
     kelembapan: number;
-    curahHujan: number;
+    curahHujan: number | null;
     kodeCuaca: number;
     kondisi: string;
 }
@@ -151,8 +151,7 @@ function parseForecast(value: unknown): BMKGForecast | null {
         ) ||
         suhu === null ||
         kelembapan === null ||
-        curahHujan === null ||
-        curahHujan < 0 ||
+        (curahHujan !== null && curahHujan < 0) ||
         !kondisi
     ) {
         return null;
@@ -228,18 +227,24 @@ function aggregateDailyForecast(
                 record => record.suhu
             );
 
-            const totalRainfall = records.reduce(
-                (total, record) =>
-                    total + record.curahHujan,
-                0
+            const hasCompleteRainfall = records.every(
+                record => record.curahHujan !== null
             );
+
+            const totalRainfall = hasCompleteRainfall
+                ? records.reduce(
+                    (total, record) =>
+                        total + (record.curahHujan ?? 0),
+                    0
+                )
+                : null;
 
             return {
                 tanggal,
                 kondisi: getDominantCondition(records),
                 suhu_min_celcius: Math.min(...temperatures),
                 suhu_max_celcius: Math.max(...temperatures),
-                curah_hujan_mm: roundOne(totalRainfall)
+                curah_hujan_mm: totalRainfall === null ? null : roundOne(totalRainfall)
             };
         });
 }

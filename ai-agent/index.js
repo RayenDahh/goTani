@@ -208,39 +208,34 @@ async function eksekusiCekCuaca({ kode_adm4, hari = 3 }, authorization) {
         }
       }
     );
-    if (res.ok) {
-      const json = await res.json();
-      if (json?.data) return json.data;
-    }
-  } catch (_) {
-    // Fallback jika server backend internal belum dijalankan saat testing lokal
-  }
 
-  return {
-    lokasi: "Kuningan, Kuningan",
-    saat_ini: {
-      kondisi: "Hujan Ringan",
-      suhu_celcius: 25,
-      kelembapan_persen: 86,
-      curah_hujan_mm: 2.8
-    },
-    prakiraan: [
-      {
-        tanggal: "2026-12-13",
-        kondisi: "Hujan Ringan",
-        suhu_min_celcius: 22,
-        suhu_max_celcius: 27,
-        curah_hujan_mm: 10.7
-      },
-      {
-        tanggal: "2026-12-14",
-        kondisi: "Cerah Berawan",
-        suhu_min_celcius: 23,
-        suhu_max_celcius: 30,
-        curah_hujan_mm: 0.0
-      }
-    ]
-  };
+    if (!res.ok) {
+      return {
+        tersedia: false,
+        alasan: `Backend cuaca mengembalikan HTTP ${res.status}.`
+      };
+    }
+
+    const json = await res.json();
+
+    if (
+      json?.status === "success" &&
+      json?.data?.saat_ini &&
+      Array.isArray(json.data.prakiraan)
+    ) {
+      return json.data;
+    }
+
+    return {
+      tersedia: false,
+      alasan: "Respons backend tidak berisi data cuaca yang valid."
+    };
+  } catch (_) {
+    return {
+      tersedia: false,
+      alasan: "Layanan cuaca BMKG tidak dapat dihubungi."
+    };
+  }
 }
 
 function eksekusiCariPengetahuan({ query, opt_id = "tidak_dikenali", top_k = 3 }) {
@@ -397,9 +392,11 @@ Tugasmu mendiagnosa penyakit/hama dari foto tanaman padi petani berdasarkan kont
 
 ATURAN WAJIB:
 1. Panggil tool 'cek_cuaca' untuk kode_adm4 lahan tersebut, lalu panggil 'cari_pengetahuan' sesuai opt_id hasil deteksi.
-2. JANGAN PERNAH memberikan dosis pestisida atau takaran bahan kimia. Fokus pada tindakan budidaya/PHT aman.
-3. Jika foto buram/bukan tanaman padi/tidak jelas, set perlu_foto_ulang = true dan opt_id = "tidak_dikenali".
-4. Jika keyakinan rendah (< 0.65) atau gejala berat, set rujuk_penyuluh = true.`;
+2. Jika hasil tool 'cek_cuaca' memiliki tersedia = false, jangan mengarang kondisi, suhu, kelembapan, atau curah hujan. Tetapkan analisis_cuaca = null dan tetap lanjutkan diagnosa tanaman.
+3. Jika nilai curah_hujan_mm dari BMKG bernilai null, pertahankan null. Jangan menebak atau menggantinya dengan nol.
+4. JANGAN PERNAH memberikan dosis pestisida atau takaran bahan kimia. Fokus pada tindakan budidaya/PHT aman.
+5. Jika foto buram/bukan tanaman padi/tidak jelas, set perlu_foto_ulang = true dan opt_id = "tidak_dikenali".
+6. Jika keyakinan rendah (< 0.65) atau gejala berat, set rujuk_penyuluh = true.`;
 
     let contents = [
       {
@@ -489,12 +486,13 @@ ATURAN WAJIB:
             },
             analisis_cuaca: {
               type: Type.OBJECT,
+              nullable: true,
               properties: {
                 lokasi: { type: Type.STRING },
                 kondisi: { type: Type.STRING },
                 suhu_celcius: { type: Type.NUMBER },
                 kelembapan_persen: { type: Type.NUMBER },
-                curah_hujan_mm: { type: Type.NUMBER },
+                curah_hujan_mm: { type: Type.NUMBER, nullable: true },
                 sumber: { type: Type.STRING },
                 diperbarui_pada: { type: Type.STRING },
                 dampak_ke_tanaman: { type: Type.STRING }
@@ -614,9 +612,11 @@ Pesan terbaru petani: "${pesan}"
 
 ATURAN WAJIB:
 1. Jika pertanyaan berkaitan dengan cuaca/pemupukan/penyemprotan, panggil tool 'cek_cuaca'.
-2. Jika relevan dengan riwayat sawah, panggil 'ambil_riwayat_lahan'.
-3. Jika menyarankan penundaan atau penjadwalan kegiatan (misal pemupukan/pemantauan), panggil 'usulkan_jadwal' dan isi array 'aksi_disarankan' dengan tipe 'buat_jadwal'. Jika tidak perlu jadwal baru, kosongkan array 'aksi_disarankan' ([]).
-4. JANGAN PERNAH menyebut dosis pestisida/bahan kimia.`;
+2. Jika hasil tool 'cek_cuaca' memiliki tersedia = false, jangan mengarang data cuaca. Beri tahu petani bahwa data cuaca BMKG sedang tidak tersedia.
+3. Jika curah_hujan_mm dari BMKG bernilai null, jangan menebak atau menyebut angka curah hujan.
+4. Jika relevan dengan riwayat sawah, panggil 'ambil_riwayat_lahan'.
+5. Jika menyarankan penundaan atau penjadwalan kegiatan (misal pemupukan/pemantauan), panggil 'usulkan_jadwal' dan isi array 'aksi_disarankan' dengan tipe 'buat_jadwal'. Jika tidak perlu jadwal baru, kosongkan array 'aksi_disarankan' ([]).
+6. JANGAN PERNAH menyebut dosis pestisida/bahan kimia.`;
 
     const userParts = [{ text: promptChat }];
     if (image_url) {
