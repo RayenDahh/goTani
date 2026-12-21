@@ -17,30 +17,32 @@ import {
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 import { useGoTani } from "@/context/GoTaniContext";
-
-const MAIN_NAV = [
-  { href: "/beranda", label: "Beranda", icon: Home },
-  { href: "/scan", label: "Scan Penyakit AI", icon: ScanLine },
-  { href: "/analisis", label: "Analisis Lahan AI", icon: Activity },
-  { href: "/jadwal", label: "Jadwal & Agen AI", icon: Calendar },
-  { href: "/asisten", label: "Agen AI GoTani", icon: Bot },
-  { href: "/lahan", label: "Daftar Lahan Saya", icon: Sprout },
-];
+import { getUiText } from "@/lib/i18n";
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { farmer, unreadCount } = useGoTani();
+  const { farmer, language, unreadCount } = useGoTani();
+  const t = getUiText(language).nav;
+
+  const MAIN_NAV = [
+    { href: "/beranda", label: t.home, icon: Home },
+    { href: "/scan", label: t.scan, icon: ScanLine },
+    { href: "/analisis", label: t.analysis, icon: Activity },
+    { href: "/jadwal", label: t.schedule, icon: Calendar },
+    { href: "/asisten", label: t.assistant, icon: Bot },
+    { href: "/lahan", label: t.lands, icon: Sprout },
+  ];
 
   const SECONDARY_NAV = [
     {
       href: "/notifikasi",
-      label: "Notifikasi AI",
+      label: t.notifications,
       icon: Bell,
       badge: unreadCount > 0 ? String(unreadCount) : undefined,
     },
-    { href: "/profil", label: "Profil & Otomasi", icon: User },
-    { href: "/pengaturan", label: "Pengaturan", icon: Settings },
-    { href: "/bantuan", label: "Pusat Bantuan", icon: HelpCircle },
+    { href: "/profil", label: t.profile, icon: User },
+    { href: "/pengaturan", label: t.settings, icon: Settings },
+    { href: "/bantuan", label: t.help, icon: HelpCircle },
   ];
 
   const isActive = (href: string) =>
@@ -58,7 +60,7 @@ export function Sidebar() {
         <div className="space-y-6">
           <div>
             <p className="mb-2 px-3 text-[10px] font-semibold tracking-wider text-[#859689] uppercase">
-              Menu Utama
+              {t.mainMenu}
             </p>
             <nav className="space-y-1">
               {MAIN_NAV.map((item) => {
@@ -88,7 +90,7 @@ export function Sidebar() {
 
           <div>
             <p className="mb-2 px-3 text-[10px] font-semibold tracking-wider text-[#859689] uppercase">
-              Akun &amp; Lainnya
+              {t.accountMore}
             </p>
             <nav className="space-y-1">
               {SECONDARY_NAV.map((item) => {

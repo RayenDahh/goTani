@@ -25,6 +25,7 @@ import {
 } from "@/api";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
+import { getUiText } from "@/lib/i18n";
 
 interface ScanScenario {
   id: string;
@@ -130,6 +131,7 @@ export default function ScanPage() {
   const objectUrlRef = useRef<string | null>(null);
   const { showToast } = useToast();
   const {
+    language,
     lands,
     activeLandId,
     apiMode,
@@ -137,6 +139,7 @@ export default function ScanPage() {
     recordAiAction,
     incrementScanCount,
   } = useGoTani();
+  const t = getUiText(language).scan;
 
   const [flashOn, setFlashOn] = useState(false);
   const [facingMode, setFacingMode] = useState<"environment" | "user">(
@@ -555,18 +558,18 @@ export default function ScanPage() {
           </Link>
           <div className="text-center">
             <h1 className="text-[15px] font-semibold text-white">
-              Scan Penyakit AI
+              {t.title}
             </h1>
             <div className="mt-0.5 flex items-center justify-center gap-1.5">
               {cameraStatus === "active" && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#143D22]/80 px-2 py-0.5 text-[10px] font-semibold text-[#4ADE80]">
                   <span className="size-1.5 animate-pulse rounded-full bg-[#4ADE80]" />
-                  Kamera Aktif
+                  {t.cameraActive}
                 </span>
               )}
               {flashOn && (
                 <span className="inline-block rounded-full bg-[#FEF3C7]/20 px-2 py-0.5 text-[10px] font-semibold text-[#FDE047]">
-                  Flash Aktif
+                  {t.flashActive}
                 </span>
               )}
             </div>
@@ -683,7 +686,7 @@ export default function ScanPage() {
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#2E9E53] px-4 py-2 text-[11.5px] font-semibold text-white shadow transition-all hover:bg-[#1E6B38] active:scale-95 disabled:opacity-60"
               >
                 <Camera className="size-3.5" />
-                <span>Foto & Pindai</span>
+                <span>{t.captureAndScan}</span>
               </button>
             ) : (
               <>
@@ -696,8 +699,8 @@ export default function ScanPage() {
                   <Camera className="size-3.5" />
                   <span>
                     {cameraStatus === "error"
-                      ? "Coba Kamera Lagi"
-                      : "Buka Kamera"}
+                      ? t.retryCamera
+                      : t.openCamera}
                   </span>
                 </button>
                 <button
@@ -707,7 +710,7 @@ export default function ScanPage() {
                   className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-2 text-[11.5px] font-medium text-white backdrop-blur-md transition-colors hover:bg-white/25 disabled:opacity-60"
                 >
                   <Sparkles className="size-3.5" />
-                  <span>Pindai Foto Ini</span>
+                  <span>{t.scanThisPhoto}</span>
                 </button>
               </>
             )}
@@ -718,7 +721,7 @@ export default function ScanPage() {
               className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-2 text-[11.5px] font-medium text-[#D8F3DF] backdrop-blur-md transition-colors hover:bg-white/25 disabled:opacity-60"
             >
               <ImagePlus className="size-3.5" />
-              <span>Unggah Foto</span>
+              <span>{t.uploadPhoto}</span>
             </button>
           </div>
         </div>
@@ -935,7 +938,7 @@ export default function ScanPage() {
               className="flex flex-1 items-center justify-center gap-1.5 rounded-[16px] bg-[#D97706] px-4 py-3.5 text-[13px] font-semibold text-white transition-all hover:bg-[#B45309] active:scale-[0.98]"
             >
               <Camera className="size-4" />
-              <span>Foto Ulang Sekarang</span>
+              <span>{t.retakeNow}</span>
             </button>
           ) : (
             <button
@@ -950,9 +953,7 @@ export default function ScanPage() {
             >
               {savedToSchedule && <Check className="size-4" />}
               <span>
-                {savedToSchedule
-                  ? "Tersimpan di Jadwal!"
-                  : "Simpan ke Jadwal Perawatan"}
+                {savedToSchedule ? t.savedSchedule : t.saveSchedule}
               </span>
             </button>
           )}
@@ -960,7 +961,7 @@ export default function ScanPage() {
             href="/asisten"
             className="shrink-0 rounded-[16px] bg-[#E6F4EA] px-4 py-3.5 text-[13px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#d7eedc]"
           >
-            Tanya AI
+            {t.askAi}
           </Link>
         </div>
       </div>
