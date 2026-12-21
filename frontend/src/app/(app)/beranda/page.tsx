@@ -56,7 +56,9 @@ export default function BerandaPage() {
     ? `${dashboardWeather.kelembapan_persen}%`
     : "68%";
   const weatherRain = dashboardWeather
-    ? `${dashboardWeather.curah_hujan_mm} mm`
+    ? dashboardWeather.curah_hujan_mm != null
+      ? `${dashboardWeather.curah_hujan_mm} mm`
+      : "—"
     : "12%";
 
   const forecastList =
@@ -65,7 +67,8 @@ export default function BerandaPage() {
           day: item.tanggal,
           cond: item.kondisi,
           temp: `${Math.round(item.suhu_min_celcius)}°–${Math.round(item.suhu_max_celcius)}°C`,
-          rain: `${item.curah_hujan_mm} mm`,
+          rain:
+            item.curah_hujan_mm != null ? `${item.curah_hujan_mm} mm` : "—",
           icon: item.kondisi.toLowerCase().includes("hujan")
             ? "rain"
             : item.kondisi.toLowerCase().includes("berawan")

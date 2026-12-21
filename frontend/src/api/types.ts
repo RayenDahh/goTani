@@ -152,7 +152,7 @@ export interface CuacaHariIniApi {
   kondisi: string;
   suhu_celcius: number;
   kelembapan_persen: number;
-  curah_hujan_mm: number;
+  curah_hujan_mm: number | null;
   peringatan_ai: string | null;
   sumber: string;
   diperbarui_pada: string;
@@ -163,7 +163,7 @@ export interface PrakiraanMendatangApi {
   kondisi: string;
   suhu_min_celcius: number;
   suhu_max_celcius: number;
-  curah_hujan_mm: number;
+  curah_hujan_mm: number | null;
 }
 
 export interface DashboardApi {
@@ -220,7 +220,7 @@ export interface DiagnosaResponseApi {
     kondisi: string;
     suhu_celcius: number;
     kelembapan_persen: number;
-    curah_hujan_mm: number;
+    curah_hujan_mm: number | null;
     sumber: string;
     diperbarui_pada: string;
     dampak_ke_tanaman: string;
