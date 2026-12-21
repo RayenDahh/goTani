@@ -4,10 +4,12 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   Camera,
   CameraOff,
   Check,
+  CloudSun,
   ImagePlus,
   Loader2,
   RefreshCw,
@@ -15,6 +17,12 @@ import {
   Zap,
   ZapOff,
 } from "lucide-react";
+import {
+  createDiagnosa,
+  isUuid,
+  uploadDiagnosisPhoto,
+  type DiagnosaResponseApi,
+} from "@/api";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
 
@@ -121,7 +129,14 @@ export default function ScanPage() {
   const mountedRef = useRef(true);
   const objectUrlRef = useRef<string | null>(null);
   const { showToast } = useToast();
-  const { addSchedule, recordAiAction, incrementScanCount } = useGoTani();
+  const {
+    lands,
+    activeLandId,
+    apiMode,
+    addSchedule,
+    recordAiAction,
+    incrementScanCount,
+  } = useGoTani();
 
   const [flashOn, setFlashOn] = useState(false);
   const [facingMode, setFacingMode] = useState<"environment" | "user">(
@@ -134,8 +149,10 @@ export default function ScanPage() {
   const [isScanning, setIsScanning] = useState(false);
   const [scanStageIdx, setScanStageIdx] = useState(0);
   const [savedToSchedule, setSavedToSchedule] = useState(false);
+  const [apiResult, setApiResult] = useState<DiagnosaResponseApi | null>(null);
 
   const current = SCENARIOS[scenarioIdx];
+  const activeLand = lands.find((l) => l.id === activeLandId) ?? lands[0];
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -283,10 +300,11 @@ export default function ScanPage() {
     }
   }, [flashOn, cameraStatus, applyTorch]);
 
-  const triggerScan = (nextScenarioIdx?: number) => {
+  const runSimulatedScan = (nextScenarioIdx?: number) => {
     setIsScanning(true);
     setSavedToSchedule(false);
     setScanStageIdx(0);
+    setApiResult(null);
 
     setTimeout(() => setScanStageIdx(1), 500);
     setTimeout(() => setScanStageIdx(2), 1000);
@@ -298,6 +316,59 @@ export default function ScanPage() {
       incrementScanCount();
       showToast("Analisis AI selesai dengan akurasi tinggi!");
     }, 1500);
+  };
+
+  const runDiagnosisWithImage = async (blob: Blob | null, fallbackUrl: string) => {
+    if (apiMode !== "live" || !isUuid(activeLandId)) {
+      runSimulatedScan();
+      return;
+    }
+
+    setIsScanning(true);
+    setSavedToSchedule(false);
+    setScanStageIdx(0);
+
+    try {
+      let imageUrl = fallbackUrl;
+      if (blob) {
+        const uploadedUrl = await uploadDiagnosisPhoto(blob);
+        if (uploadedUrl) {
+          imageUrl = uploadedUrl;
+        }
+      }
+
+      setScanStageIdx(1);
+      const result = await createDiagnosa({
+        lahan_id: activeLandId,
+        image_url: imageUrl,
+      });
+
+      setScanStageIdx(2);
+      setApiResult(result);
+      incrementScanCount();
+
+      if (result.hasil_deteksi.perlu_foto_ulang) {
+        showToast(
+          result.hasil_deteksi.pesan_foto_ulang ||
+            "Foto kurang jelas, silakan foto ulang.",
+          "info"
+        );
+      } else {
+        showToast("Diagnosa AI dari backend selesai!");
+      }
+    } catch (error) {
+      setApiResult(null);
+      showToast(
+        error instanceof Error
+          ? `${error.message} (beralih ke simulasi)`
+          : "Backend diagnosa tidak terjangkau, beralih ke simulasi.",
+        "info"
+      );
+      runSimulatedScan();
+      return;
+    } finally {
+      setIsScanning(false);
+    }
   };
 
   const handleCaptureAndScan = () => {
@@ -320,9 +391,18 @@ export default function ScanPage() {
         setPreviewUrl(dataUrl);
         stopCamera();
         setCameraStatus("captured");
+
+        canvas.toBlob(
+          (blob) => {
+            void runDiagnosisWithImage(blob, dataUrl);
+          },
+          "image/jpeg",
+          0.9
+        );
+        return;
       }
     }
-    triggerScan();
+    void runDiagnosisWithImage(null, previewUrl);
   };
 
   const handleSwitchCamera = () => {
@@ -348,11 +428,46 @@ export default function ScanPage() {
     stopCamera();
     setPreviewUrl(url);
     setCameraStatus("captured");
-    triggerScan();
+    void runDiagnosisWithImage(file, url);
     e.target.value = "";
   };
 
   const handleSaveSchedule = () => {
+    if (apiResult) {
+      const saran = apiResult.saran_jadwal_baru;
+      const judul =
+        saran?.judul_tugas ??
+        `Penanganan ${apiResult.hasil_deteksi.nama_opt}`;
+      const tanggal =
+        saran?.tanggal_disarankan ?? new Date().toISOString().slice(0, 10);
+
+      addSchedule({
+        lahanId: activeLand?.id,
+        tanggal,
+        dayNum: tanggal.slice(8, 10),
+        time: "08:00",
+        title: judul,
+        subtitle: `${activeLand?.name ?? "Lahan Aktif"} (dari Scan AI)`,
+        landName: activeLand?.name ?? "Lahan Aktif",
+        activityType: "Semprot Hama",
+        status: "Terjadwal",
+        accent: saran?.prioritas === "tinggi" ? "#DC2626" : "#2E9E53",
+        fromAi: true,
+        prioritas: saran?.prioritas ?? "tinggi",
+        sumber: "diagnosa_ai",
+        diagnosaId: apiResult.diagnosa_id,
+      });
+      recordAiAction(
+        `Jadwal dibuat dari Scan: ${apiResult.hasil_deteksi.nama_opt}`,
+        `Tindakan ${apiResult.hasil_deteksi.nama_opt} Dijadwalkan`,
+        `${judul} berhasil masuk ke agenda.`
+      );
+      setSavedToSchedule(true);
+      showToast("Berhasil disimpan ke Jadwal Perawatan!");
+      setTimeout(() => router.push("/jadwal"), 650);
+      return;
+    }
+
     addSchedule({
       dayNum: "11",
       time: "08:00",
@@ -553,7 +668,9 @@ export default function ScanPage() {
                 ? "Memindai daun..."
                 : cameraStatus === "active"
                   ? "Siap memotret & menganalisis daun"
-                  : `AI Terdeteksi (Akurasi ${current.accuracy})`}
+                  : apiResult
+                    ? `AI Backend (Keyakinan ${Math.round(apiResult.hasil_deteksi.tingkat_keyakinan * 100)}%)`
+                    : `AI Terdeteksi (Akurasi ${current.accuracy})`}
             </span>
           </div>
 
@@ -586,7 +703,7 @@ export default function ScanPage() {
                 <button
                   type="button"
                   disabled={isScanning}
-                  onClick={() => triggerScan()}
+                  onClick={() => void runDiagnosisWithImage(null, previewUrl)}
                   className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-2 text-[11.5px] font-medium text-white backdrop-blur-md transition-colors hover:bg-white/25 disabled:opacity-60"
                 >
                   <Sparkles className="size-3.5" />
@@ -616,19 +733,34 @@ export default function ScanPage() {
 
           {/* Interactive Sample Scenario Switcher */}
           <div className="space-y-1.5">
-            <p className="flex items-center gap-1 text-[10.5px] font-semibold text-[#859689] uppercase">
-              <Sparkles className="size-3 text-[#1E6B38]" />
-              <span>Simulasi Hasil Deteksi AI</span>
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-1 text-[10.5px] font-semibold text-[#859689] uppercase">
+                <Sparkles className="size-3 text-[#1E6B38]" />
+                <span>
+                  {apiResult
+                    ? "Hasil Diagnosa Backend AI"
+                    : "Simulasi Hasil Deteksi AI"}
+                </span>
+              </p>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  apiMode === "live"
+                    ? "bg-[#E6F4EA] text-[#1E6B38]"
+                    : "bg-[#F6F8F4] text-[#546658]"
+                }`}
+              >
+                {apiMode === "live" ? "API Live" : "Mode Demo"}
+              </span>
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {SCENARIOS.map((sc, idx) => (
                 <button
                   key={sc.id}
                   type="button"
                   disabled={isScanning}
-                  onClick={() => triggerScan(idx)}
+                  onClick={() => runSimulatedScan(idx)}
                   className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-all active:scale-95 ${
-                    idx === scenarioIdx
+                    !apiResult && idx === scenarioIdx
                       ? "bg-[#143D22] text-white"
                       : "border border-[#E2E8DF] bg-[#F6F8F4] text-[#546658] hover:border-[#C8E6D0]"
                   }`}
@@ -639,76 +771,191 @@ export default function ScanPage() {
             </div>
           </div>
 
-          {/* Diagnosis Header */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${current.severityClass}`}
-              >
-                {current.severity}
-              </span>
-              <span className="rounded-full bg-[#E6F4EA] px-2.5 py-1 text-[11px] font-semibold text-[#1E6B38]">
-                {current.cropBadge}
-              </span>
-            </div>
-            <h2 className="text-[19px] font-bold text-[#162619] lg:text-[22px]">
-              {current.disease}
-            </h2>
-            <p className="text-[12px] leading-[18px] text-[#546658]">
-              {current.description}
-            </p>
-          </div>
-
-          {/* Rekomendasi Penanganan */}
-          <div className="space-y-2.5">
-            <h3 className="text-[14px] font-semibold text-[#162619]">
-              Rekomendasi Penanganan (PHT)
-            </h3>
-            <div className="space-y-2.5">
-              {current.steps.map((step, i) => (
-                <div
-                  key={step.title}
-                  className="flex items-center gap-3 rounded-[16px] border border-[#E2E8DF] bg-[#F6F8F4] p-3"
-                >
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-[12px] font-bold text-white">
-                    {i + 1}
+          {apiResult ? (
+            <>
+              {/* Real Backend Diagnosis Header */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                      apiResult.hasil_deteksi.perlu_foto_ulang
+                        ? "bg-[#FEF3C7] text-[#B45309]"
+                        : apiResult.hasil_deteksi.opt_id === "sehat"
+                          ? "bg-[#E6F4EA] text-[#1E6B38]"
+                          : apiResult.hasil_deteksi.status_keyakinan === "tinggi"
+                            ? "bg-[#FEE2E2] text-[#DC2626]"
+                            : "bg-[#FEF3C7] text-[#B45309]"
+                    }`}
+                  >
+                    Keyakinan {apiResult.hasil_deteksi.status_keyakinan} (
+                    {Math.round(apiResult.hasil_deteksi.tingkat_keyakinan * 100)}
+                    %)
                   </span>
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-semibold text-[#162619]">
-                      {step.title}
-                    </p>
-                    <p className="text-[11px] text-[#546658]">{step.detail}</p>
-                  </div>
+                  <span className="rounded-full bg-[#E6F4EA] px-2.5 py-1 text-[11px] font-semibold text-[#1E6B38]">
+                    {activeLand?.name ?? "Lahan Aktif"}
+                  </span>
                 </div>
-              ))}
-            </div>
-            <p className="text-[10.5px] leading-4 text-[#859689]">
-              *Hasil ini merupakan bantuan AI dan bukan pengganti penyuluh
-              lapangan (PPL). Untuk dosis pestisida, konsultasikan dengan PPL
-              setempat.
-            </p>
-          </div>
+                <h2 className="text-[19px] font-bold text-[#162619] lg:text-[22px]">
+                  {apiResult.hasil_deteksi.nama_opt}
+                </h2>
+                {apiResult.analisis_cuaca && (
+                  <div className="flex items-start gap-2 rounded-[14px] border border-[#E2E8DF] bg-[#F6F8F4] p-3 text-[11.5px] text-[#546658]">
+                    <CloudSun className="mt-0.5 size-4 shrink-0 text-[#1E6B38]" />
+                    <div>
+                      <p className="font-semibold text-[#162619]">
+                        Cuaca {apiResult.analisis_cuaca.lokasi}:{" "}
+                        {apiResult.analisis_cuaca.kondisi},{" "}
+                        {apiResult.analisis_cuaca.suhu_celcius}°C (Kelembapan{" "}
+                        {apiResult.analisis_cuaca.kelembapan_persen}%)
+                      </p>
+                      <p className="mt-0.5">
+                        {apiResult.analisis_cuaca.dampak_ke_tanaman}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {apiResult.hasil_deteksi.perlu_foto_ulang ? (
+                <div className="space-y-2 rounded-[16px] border border-[#FCD34D] bg-[#FEF3C7]/60 p-4">
+                  <div className="flex items-center gap-2 text-[#B45309]">
+                    <AlertTriangle className="size-4 shrink-0" />
+                    <p className="text-[13px] font-bold">Perlu Foto Ulang</p>
+                  </div>
+                  <p className="text-[12px] leading-[18px] text-[#78350F]">
+                    {apiResult.hasil_deteksi.pesan_foto_ulang ||
+                      "Foto kurang jelas. Mohon foto ulang daun yang bergejala dari jarak dekat dengan cahaya cukup."}
+                  </p>
+                  {apiResult.hasil_deteksi.rujuk_penyuluh &&
+                    apiResult.hasil_deteksi.alasan_rujukan && (
+                      <p className="text-[11px] font-medium text-[#92400E]">
+                        Rujukan PPL: {apiResult.hasil_deteksi.alasan_rujukan}
+                      </p>
+                    )}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <h3 className="text-[14px] font-semibold text-[#162619]">
+                    Rekomendasi Penanganan (PHT)
+                  </h3>
+                  <div className="space-y-2.5">
+                    {apiResult.rekomendasi_pht.map((step, i) => (
+                      <div
+                        key={step}
+                        className="flex items-start gap-3 rounded-[16px] border border-[#E2E8DF] bg-[#F6F8F4] p-3"
+                      >
+                        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-[12px] font-bold text-white">
+                          {i + 1}
+                        </span>
+                        <p className="text-[12.5px] leading-[18px] font-medium text-[#162619]">
+                          {step}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                  {apiResult.hasil_deteksi.rujuk_penyuluh &&
+                    apiResult.hasil_deteksi.alasan_rujukan && (
+                      <div className="rounded-[12px] border border-[#FCD34D] bg-[#FEF3C7]/50 px-3 py-2 text-[11.5px] text-[#92400E]">
+                        {apiResult.hasil_deteksi.alasan_rujukan}
+                      </div>
+                    )}
+                  <p className="text-[10.5px] leading-4 text-[#859689]">
+                    *{apiResult.disclaimer}
+                  </p>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {/* Diagnosis Header (Mock/Demo) */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${current.severityClass}`}
+                  >
+                    {current.severity}
+                  </span>
+                  <span className="rounded-full bg-[#E6F4EA] px-2.5 py-1 text-[11px] font-semibold text-[#1E6B38]">
+                    {current.cropBadge}
+                  </span>
+                </div>
+                <h2 className="text-[19px] font-bold text-[#162619] lg:text-[22px]">
+                  {current.disease}
+                </h2>
+                <p className="text-[12px] leading-[18px] text-[#546658]">
+                  {current.description}
+                </p>
+              </div>
+
+              {/* Rekomendasi Penanganan */}
+              <div className="space-y-2.5">
+                <h3 className="text-[14px] font-semibold text-[#162619]">
+                  Rekomendasi Penanganan (PHT)
+                </h3>
+                <div className="space-y-2.5">
+                  {current.steps.map((step, i) => (
+                    <div
+                      key={step.title}
+                      className="flex items-center gap-3 rounded-[16px] border border-[#E2E8DF] bg-[#F6F8F4] p-3"
+                    >
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-[12px] font-bold text-white">
+                        {i + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-semibold text-[#162619]">
+                          {step.title}
+                        </p>
+                        <p className="text-[11px] text-[#546658]">
+                          {step.detail}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[10.5px] leading-4 text-[#859689]">
+                  *Hasil ini merupakan bantuan AI dan bukan pengganti penyuluh
+                  lapangan (PPL). Untuk dosis pestisida, konsultasikan dengan PPL
+                  setempat.
+                </p>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Action Buttons */}
         <div className="flex items-center gap-2.5 pt-2">
-          <button
-            type="button"
-            disabled={isScanning || savedToSchedule}
-            onClick={handleSaveSchedule}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-[16px] px-4 py-3.5 text-[13px] font-semibold text-white transition-all active:scale-[0.98] disabled:opacity-70 ${
-              savedToSchedule
-                ? "bg-[#2E9E53]"
-                : "bg-[#1E6B38] hover:bg-[#143D22]"
-            }`}
-          >
-            {savedToSchedule && <Check className="size-4" />}
-            <span>
-              {savedToSchedule
-                ? "Tersimpan di Jadwal!"
-                : "Simpan ke Jadwal Perawatan"}
-            </span>
-          </button>
+          {apiResult?.hasil_deteksi.perlu_foto_ulang ? (
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={() => {
+                setApiResult(null);
+                startCamera(facingMode);
+              }}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-[16px] bg-[#D97706] px-4 py-3.5 text-[13px] font-semibold text-white transition-all hover:bg-[#B45309] active:scale-[0.98]"
+            >
+              <Camera className="size-4" />
+              <span>Foto Ulang Sekarang</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isScanning || savedToSchedule}
+              onClick={handleSaveSchedule}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-[16px] px-4 py-3.5 text-[13px] font-semibold text-white transition-all active:scale-[0.98] disabled:opacity-70 ${
+                savedToSchedule
+                  ? "bg-[#2E9E53]"
+                  : "bg-[#1E6B38] hover:bg-[#143D22]"
+              }`}
+            >
+              {savedToSchedule && <Check className="size-4" />}
+              <span>
+                {savedToSchedule
+                  ? "Tersimpan di Jadwal!"
+                  : "Simpan ke Jadwal Perawatan"}
+              </span>
+            </button>
+          )}
           <Link
             href="/asisten"
             className="shrink-0 rounded-[16px] bg-[#E6F4EA] px-4 py-3.5 text-[13px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#d7eedc]"

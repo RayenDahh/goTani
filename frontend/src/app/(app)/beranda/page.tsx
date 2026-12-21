@@ -31,6 +31,9 @@ export default function BerandaPage() {
     lands,
     schedules,
     unreadCount,
+    apiMode,
+    dashboardWeather,
+    dashboardForecast,
     setActiveLandId,
     toggleScheduleStatus,
   } = useGoTani();
@@ -39,6 +42,34 @@ export default function BerandaPage() {
 
   const todayTasks = schedules.filter((s) => s.dayNum === "11");
   const remainingCount = todayTasks.filter((s) => s.status !== "Selesai").length;
+
+  const weatherTemp = dashboardWeather
+    ? `${Math.round(dashboardWeather.suhu_celcius)}°C`
+    : "24°C";
+  const weatherCond = dashboardWeather?.kondisi ?? "Cerah Berawan";
+  const weatherAdvice =
+    dashboardWeather?.peringatan_ai ?? "Ideal untuk penyemprotan pagi ini";
+  const weatherHumidity = dashboardWeather
+    ? `${dashboardWeather.kelembapan_persen}%`
+    : "68%";
+  const weatherRain = dashboardWeather
+    ? `${dashboardWeather.curah_hujan_mm} mm`
+    : "12%";
+
+  const forecastList =
+    dashboardForecast.length > 0
+      ? dashboardForecast.slice(0, 3).map((item) => ({
+          day: item.tanggal,
+          cond: item.kondisi,
+          temp: `${Math.round(item.suhu_min_celcius)}°–${Math.round(item.suhu_max_celcius)}°C`,
+          rain: `${item.curah_hujan_mm} mm`,
+          icon: item.kondisi.toLowerCase().includes("hujan")
+            ? "rain"
+            : item.kondisi.toLowerCase().includes("berawan")
+              ? "partly"
+              : "sun",
+        }))
+      : FORECAST_3D;
 
   return (
     <div className="animate-fade-up space-y-5">
@@ -89,18 +120,18 @@ export default function BerandaPage() {
           <div className="flex items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-[10px] font-semibold tracking-wider text-[#A7E0B8] uppercase">
-                CUACA LAHAN SAAT INI (BMKG)
+                CUACA LAHAN SAAT INI (BMKG){apiMode === "live" && dashboardWeather ? " • LIVE" : ""}
               </p>
               <div className="flex items-end gap-2">
                 <span className="text-[28px] font-bold leading-none lg:text-[34px]">
-                  24°C
+                  {weatherTemp}
                 </span>
                 <span className="pb-0.5 text-[13px] font-medium text-[#D8F3DF]">
-                  Cerah Berawan
+                  {weatherCond}
                 </span>
               </div>
               <p className="pt-0.5 text-[11px] text-[#C8E6D0]">
-                Ideal untuk penyemprotan pagi ini
+                {weatherAdvice}
               </p>
             </div>
             <div className="flex size-[52px] shrink-0 items-center justify-center rounded-[18px] bg-white/15">
@@ -111,15 +142,23 @@ export default function BerandaPage() {
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-[12px] bg-white/12 px-2.5 py-2">
               <p className="text-[10px] text-[#C8E6D0]">Kelembapan</p>
-              <p className="text-[13px] font-semibold text-white">68%</p>
+              <p className="text-[13px] font-semibold text-white">
+                {weatherHumidity}
+              </p>
             </div>
             <div className="rounded-[12px] bg-white/12 px-2.5 py-2">
-              <p className="text-[10px] text-[#C8E6D0]">Peluang Hujan</p>
-              <p className="text-[13px] font-semibold text-white">12%</p>
+              <p className="text-[10px] text-[#C8E6D0]">
+                {dashboardWeather ? "Curah Hujan" : "Peluang Hujan"}
+              </p>
+              <p className="text-[13px] font-semibold text-white">
+                {weatherRain}
+              </p>
             </div>
             <div className="rounded-[12px] bg-white/12 px-2.5 py-2">
-              <p className="text-[10px] text-[#C8E6D0]">Angin</p>
-              <p className="text-[13px] font-semibold text-white">9 km/j</p>
+              <p className="text-[10px] text-[#C8E6D0]">Sumber</p>
+              <p className="text-[13px] font-semibold text-white">
+                {dashboardWeather?.sumber ?? "BMKG"}
+              </p>
             </div>
           </div>
 
@@ -140,7 +179,7 @@ export default function BerandaPage() {
 
             {showForecast && (
               <div className="animate-fade-up mt-2.5 grid grid-cols-3 gap-2">
-                {FORECAST_3D.map((f) => (
+                {forecastList.map((f) => (
                   <div
                     key={f.day}
                     className="rounded-[12px] bg-black/15 px-2.5 py-2 text-[10.5px]"

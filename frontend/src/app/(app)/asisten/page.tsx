@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, Loader2, Paperclip, Send, Sparkles } from "lucide-react";
+import { isUuid, sendAsistenChat } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
@@ -16,6 +17,10 @@ interface ToolStep {
 interface ProposedAction {
   scheduleTitle: string;
   landName: string;
+  lahanId?: string;
+  tanggal?: string;
+  prioritas?: "rendah" | "sedang" | "tinggi";
+  jenisAktivitas?: string;
   time: string;
   dayNum: string;
   items: string[];
@@ -188,38 +193,23 @@ function buildAiPlan(prompt: string): {
 
 export default function AsistenPage() {
   const { showToast } = useToast();
-  const { addSchedule, recordAiAction } = useGoTani();
+  const { lands, activeLandId, apiMode, addSchedule, recordAiAction } =
+    useGoTani();
   const [turns, setTurns] = useState<ChatTurn[]>(INITIAL_TURNS);
   const [input, setInput] = useState("");
   const [isBusy, setIsBusy] = useState(false);
+  const [percakapanId, setPercakapanId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const activeLand = lands.find((l) => l.id === activeLandId) ?? lands[0];
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [turns]);
 
-  const sendMessage = (text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed || isBusy) return;
-
-    const id = `turn-${Date.now()}`;
+  const runSimulatedTurn = (id: string, trimmed: string) => {
     const plan = buildAiPlan(trimmed);
 
-    setInput("");
-    setIsBusy(true);
-
-    setTurns((prev) => [
-      ...prev,
-      {
-        id,
-        userText: trimmed,
-        duration: "...",
-        thinking: true,
-        steps: plan.steps,
-      },
-    ]);
-
-    // Animate each AI tool step sequentially
     setTimeout(() => {
       setTurns((prev) =>
         prev.map((t) =>
@@ -269,17 +259,119 @@ export default function AsistenPage() {
     }, 1450);
   };
 
+  const sendMessage = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || isBusy) return;
+
+    const id = `turn-${Date.now()}`;
+    const fallbackPlan = buildAiPlan(trimmed);
+
+    setInput("");
+    setIsBusy(true);
+
+    setTurns((prev) => [
+      ...prev,
+      {
+        id,
+        userText: trimmed,
+        duration: "...",
+        thinking: true,
+        steps:
+          apiMode === "live" && isUuid(activeLandId)
+            ? [
+                {
+                  title: "Menghubungi Agen AI GoTani",
+                  desc: "Menganalisis pertanyaan, data lahan, dan cuaca BMKG",
+                  done: false,
+                },
+              ]
+            : fallbackPlan.steps,
+      },
+    ]);
+
+    if (apiMode === "live" && isUuid(activeLandId)) {
+      const startedAt = Date.now();
+      try {
+        const res = await sendAsistenChat({
+          lahan_id: activeLandId,
+          percakapan_id: percakapanId,
+          pesan: trimmed,
+        });
+
+        setPercakapanId(res.percakapan_id);
+        const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+        const firstSchedule = res.balasan.aksi_disarankan?.find(
+          (a) => a.tipe === "buat_jadwal"
+        );
+
+        const proposedAction: ProposedAction | undefined = firstSchedule
+          ? {
+              scheduleTitle: firstSchedule.data.aktivitas,
+              landName: activeLand?.name ?? "Lahan Aktif",
+              lahanId: activeLand?.id,
+              tanggal: firstSchedule.data.tanggal,
+              prioritas: firstSchedule.data.prioritas,
+              jenisAktivitas: firstSchedule.data.jenis_aktivitas,
+              time: "07:30",
+              dayNum: firstSchedule.data.tanggal.slice(8, 10),
+              items: [
+                `${firstSchedule.data.aktivitas} (${firstSchedule.data.tanggal})`,
+                `Prioritas: ${firstSchedule.data.prioritas}`,
+              ],
+              approved: false,
+            }
+          : undefined;
+
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === id
+              ? {
+                  ...t,
+                  thinking: false,
+                  duration: `${elapsed} dtk`,
+                  steps: [
+                    {
+                      title: "Agen AI GoTani Selesai Menganalisis",
+                      desc: res.disclaimer,
+                      done: true,
+                    },
+                  ],
+                  replyText: res.balasan.teks,
+                  action: proposedAction,
+                }
+              : t
+          )
+        );
+        setIsBusy(false);
+        return;
+      } catch {
+        // Fallback otomatis ke simulasi jika endpoint /api/v1/asisten/chat belum aktif
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === id ? { ...t, steps: fallbackPlan.steps } : t
+          )
+        );
+      }
+    }
+
+    runSimulatedTurn(id, trimmed);
+  };
+
   const handleApproveAction = (turnId: string, action: ProposedAction) => {
     addSchedule({
+      lahanId: action.lahanId ?? activeLand?.id,
+      tanggal: action.tanggal,
       dayNum: action.dayNum,
       time: action.time,
       title: action.scheduleTitle,
       subtitle: `${action.landName} (Disetujui dari Agen AI)`,
       landName: action.landName,
-      activityType: "Rekomendasi AI",
+      activityType: action.jenisAktivitas || "Rekomendasi AI",
       status: "Terjadwal",
       accent: "#2E9E53",
       fromAi: true,
+      prioritas: action.prioritas ?? "sedang",
+      sumber: "asisten_ai",
     });
     recordAiAction(
       action.scheduleTitle,
