@@ -7,6 +7,7 @@ import { ChevronRight, RotateCcw, X } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
+import { signOutUser } from "@/lib/auth";
 
 export default function PengaturanPage() {
   const router = useRouter();
@@ -206,9 +207,11 @@ export default function PengaturanPage() {
       {/* Logout Button */}
       <button
         type="button"
-        onClick={() => {
+        onClick={async () => {
+          await signOutUser();
           showToast("Kamu telah keluar dari akun.", "info");
-          router.push("/login");
+          router.replace("/login");
+          router.refresh();
         }}
         className="w-full rounded-[16px] bg-[#FEE2E2] py-3.5 text-[13px] font-semibold text-[#DC2626] transition-colors hover:bg-[#fecaca]"
       >
