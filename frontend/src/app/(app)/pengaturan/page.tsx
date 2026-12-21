@@ -12,7 +12,9 @@ import { signOutUser } from "@/lib/auth";
 export default function PengaturanPage() {
   const router = useRouter();
   const { showToast } = useToast();
-  const { farmer, updateFarmer, resetDemo } = useGoTani();
+  const { farmer, language, setLanguage, updateFarmer, resetDemo } =
+    useGoTani();
+  const isEn = language === "en";
 
   const [rainAlert, setRainAlert] = useState(true);
   const [dataSaver, setDataSaver] = useState(true);
@@ -44,12 +46,15 @@ export default function PengaturanPage() {
 
   return (
     <div className="animate-fade-up mx-auto max-w-2xl space-y-5">
-      <PageHeader title="Pengaturan" backHref="/profil" />
+      <PageHeader
+        title={isEn ? "Settings" : "Pengaturan"}
+        backHref="/profil"
+      />
 
       {/* Akun & Wilayah */}
       <section className="space-y-2">
         <h2 className="text-[13px] font-semibold text-[#546658]">
-          Akun &amp; Wilayah
+          {isEn ? "Account & Region" : "Akun & Wilayah"}
         </h2>
         <div className="divide-y divide-[#F0F4EE] rounded-[20px] border border-[#E2E8DF] bg-white px-4 py-1 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)]">
           <button
@@ -63,7 +68,7 @@ export default function PengaturanPage() {
           >
             <div>
               <p className="text-[12.5px] font-semibold text-[#162619]">
-                Edit Profil Petani
+                {isEn ? "Edit Farmer Profile" : "Edit Profil Petani"}
               </p>
               <p className="text-[11px] text-[#546658]">
                 {farmer.name}, {farmer.location}
@@ -72,34 +77,64 @@ export default function PengaturanPage() {
             <ChevronRight className="size-4 text-[#859689]" />
           </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              showToast("Bahasa aktif: Indonesia & Sunda (Kuningan)", "info")
-            }
-            className="flex w-full items-center justify-between py-3 text-left transition-colors hover:text-[#1E6B38]"
-          >
+          <div className="flex items-center justify-between gap-3 py-3">
             <div>
               <p className="text-[12.5px] font-semibold text-[#162619]">
-                Bahasa Aplikasi
+                {isEn ? "App & AI Language" : "Bahasa Aplikasi & AI"}
               </p>
               <p className="text-[11px] text-[#546658]">
-                Indonesia &amp; Sunda
+                {isEn
+                  ? "Choose Indonesian or English"
+                  : "Pilih Bahasa Indonesia atau Inggris"}
               </p>
             </div>
-            <ChevronRight className="size-4 text-[#859689]" />
-          </button>
+            <div className="inline-flex rounded-full border border-[#E2E8DF] bg-[#F6F8F4] p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setLanguage("id");
+                  showToast("Bahasa diubah ke Bahasa Indonesia.", "info");
+                }}
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                  language === "id"
+                    ? "bg-[#1E6B38] text-white"
+                    : "text-[#546658] hover:text-[#162619]"
+                }`}
+              >
+                Indonesia
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLanguage("en");
+                  showToast("Language switched to English.", "info");
+                }}
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                  language === "en"
+                    ? "bg-[#1E6B38] text-white"
+                    : "text-[#546658] hover:text-[#162619]"
+                }`}
+              >
+                English
+              </button>
+            </div>
+          </div>
 
           <button
             type="button"
             onClick={() =>
-              showToast(`Lokasi cuaca disinkronkan: ${farmer.location}`, "info")
+              showToast(
+                isEn
+                  ? `Weather location synced: ${farmer.location}`
+                  : `Lokasi cuaca disinkronkan: ${farmer.location}`,
+                "info"
+              )
             }
             className="flex w-full items-center justify-between py-3 text-left transition-colors hover:text-[#1E6B38]"
           >
             <div>
               <p className="text-[12.5px] font-semibold text-[#162619]">
-                Lokasi Cuaca Lokal
+                {isEn ? "Local Weather Location" : "Lokasi Cuaca Lokal"}
               </p>
               <p className="text-[11px] text-[#546658]">
                 {farmer.location} (BMKG)
@@ -113,25 +148,33 @@ export default function PengaturanPage() {
       {/* Preferensi Agen AI */}
       <section className="space-y-2">
         <h2 className="text-[13px] font-semibold text-[#546658]">
-          Preferensi Agen AI
+          {isEn ? "AI Agent Preferences" : "Preferensi Agen AI"}
         </h2>
         <div className="divide-y divide-[#F0F4EE] rounded-[20px] border border-[#E2E8DF] bg-white px-4 py-1 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)]">
           {[
             {
-              title: "Notifikasi Peringatan Hujan",
-              sub: "Kirim peringatan sebelum jadwal semprot",
+              title: isEn
+                ? "Rain Warning Notifications"
+                : "Notifikasi Peringatan Hujan",
+              sub: isEn
+                ? "Send alerts before spraying schedules"
+                : "Kirim peringatan sebelum jadwal semprot",
               val: rainAlert,
               setter: setRainAlert,
             },
             {
-              title: "Mode Hemat Data Kebun",
-              sub: "Kompres foto scan saat sinyal lemah",
+              title: isEn ? "Field Data Saver Mode" : "Mode Hemat Data Kebun",
+              sub: isEn
+                ? "Compress scan photos on weak signal"
+                : "Kompres foto scan saat sinyal lemah",
               val: dataSaver,
               setter: setDataSaver,
             },
             {
-              title: "Suara Balasan Agen AI",
-              sub: "Bacakan saran dengan suara Sunda",
+              title: isEn ? "AI Voice Reply" : "Suara Balasan Agen AI",
+              sub: isEn
+                ? "Read recommendations aloud in active language"
+                : "Bacakan saran sesuai bahasa aplikasi aktif",
               val: voiceReply,
               setter: setVoiceReply,
             },

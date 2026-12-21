@@ -8,6 +8,7 @@ import React, {
   useState,
 } from "react";
 import {
+  archiveLahan,
   createJadwal,
   createLahan,
   createLogAktivitas,
@@ -20,6 +21,7 @@ import {
   getRiwayat,
   isUuid,
   updateJadwal,
+  updateLahan,
   updateProfil,
   type CuacaHariIniApi,
   type JadwalApi,
@@ -38,6 +40,11 @@ export interface LandItem {
   area: string;
   location: string;
   kodeAdm4?: string;
+  kecamatan?: string;
+  desa?: string;
+  lat?: number | null;
+  lon?: number | null;
+  startDate?: string;
   phase: string;
   dayCount: number;
   totalDays: number;
@@ -106,6 +113,7 @@ export interface FarmerProfile {
 }
 
 interface GoTaniState {
+  language: "id" | "en";
   farmer: FarmerProfile;
   lands: LandItem[];
   activeLandId: string;
@@ -116,6 +124,7 @@ interface GoTaniState {
 }
 
 const DEFAULT_STATE: GoTaniState = {
+  language: "id",
   farmer: {
     name: "Pak Asep",
     shortName: "Asep",
@@ -468,6 +477,7 @@ interface GoTaniContextValue extends GoTaniState {
   dashboardForecast: PrakiraanMendatangApi[];
   diagnosisHistory: RiwayatDiagnosaItemApi[];
   refreshFromApi: () => Promise<void>;
+  setLanguage: (lang: "id" | "en") => void;
   setActiveLandId: (id: string) => void;
   setProactiveMode: (val: boolean) => void;
   updateFarmer: (patch: Partial<FarmerProfile>) => void;
@@ -490,6 +500,11 @@ interface GoTaniContextValue extends GoTaniState {
       | "phase"
     >
   ) => void;
+  updateLand: (
+    id: string,
+    patch: Partial<Pick<LandItem, "name" | "variety" | "area" | "location">>
+  ) => void;
+  archiveLand: (id: string) => void;
   addSchedule: (item: Omit<ScheduleItem, "id">) => void;
   toggleScheduleStatus: (id: string) => AgendaStatus | null;
   deleteSchedule: (id: string) => void;
@@ -648,6 +663,10 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
 
         return {
           ...prev,
+          language:
+            profilRes.status === "fulfilled" && profilRes.value.bahasa
+              ? profilRes.value.bahasa
+              : prev.language,
           farmer: nextFarmer,
           lands: nextLands,
           activeLandId: resolvedActiveId,
@@ -693,7 +712,20 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state, hydrated, apiMode]);
 
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = state.language;
+    }
+  }, [state.language]);
+
   const unreadCount = state.notifications.filter((n) => n.unread).length;
+
+  const setLanguage = (lang: "id" | "en") => {
+    setState((prev) => ({ ...prev, language: lang }));
+    if (apiMode === "live") {
+      void updateProfil({ bahasa: lang }).catch(() => {});
+    }
+  };
 
   const setActiveLandId = (id: string) => {
     setState((prev) => ({ ...prev, activeLandId: id }));
@@ -770,15 +802,50 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         nama_lahan: input.name,
         provinsi: "Jawa Barat",
         kabupaten: "Kuningan",
-        kecamatan: "Kuningan",
-        desa: input.location.split(",")[0]?.trim() || "Kuningan",
+        kecamatan: input.kecamatan || "Kuningan",
+        desa: input.desa || input.location.split(",")[0]?.trim() || "Kuningan",
         kode_adm4: input.kodeAdm4 || "32.08.09.1002",
+        lat: input.lat ?? null,
+        lon: input.lon ?? null,
         luas_lahan_m2: parseAreaToM2(input.area),
         varietas_padi: input.variety || input.commodity || "Ciherang",
-        tanggal_mulai_tanam: formatTodayIso(),
+        tanggal_mulai_tanam: input.startDate || formatTodayIso(),
       })
         .then(() => refreshFromApi())
         .catch(() => {});
+    }
+  };
+
+  const updateLand: GoTaniContextValue["updateLand"] = (id, patch) => {
+    setState((prev) => ({
+      ...prev,
+      lands: prev.lands.map((l) => (l.id === id ? { ...l, ...patch } : l)),
+    }));
+
+    if (apiMode === "live" && isUuid(id)) {
+      void updateLahan(id, {
+        nama_lahan: patch.name,
+        varietas_padi: patch.variety,
+        luas_lahan_m2: patch.area ? parseAreaToM2(patch.area) : undefined,
+      }).catch(() => {});
+    }
+  };
+
+  const archiveLand: GoTaniContextValue["archiveLand"] = (id) => {
+    setState((prev) => {
+      const remaining = prev.lands.filter((l) => l.id !== id);
+      return {
+        ...prev,
+        lands: remaining,
+        activeLandId:
+          prev.activeLandId === id
+            ? (remaining[0]?.id ?? "")
+            : prev.activeLandId,
+      };
+    });
+
+    if (apiMode === "live" && isUuid(id)) {
+      void archiveLahan(id).catch(() => {});
     }
   };
 
@@ -942,10 +1009,13 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         dashboardForecast,
         diagnosisHistory,
         refreshFromApi,
+        setLanguage,
         setActiveLandId,
         setProactiveMode,
         updateFarmer,
         addLand,
+        updateLand,
+        archiveLand,
         addSchedule,
         toggleScheduleStatus,
         deleteSchedule,
