@@ -15,6 +15,7 @@ export default function PengaturanPage() {
   const { farmer, language, setLanguage, updateFarmer, resetDemo } =
     useGoTani();
   const isEn = language === "en";
+  const isSu = language === "su";
 
   const [rainAlert, setRainAlert] = useState(true);
   const [dataSaver, setDataSaver] = useState(true);
@@ -47,14 +48,18 @@ export default function PengaturanPage() {
   return (
     <div className="animate-fade-up mx-auto max-w-2xl space-y-5">
       <PageHeader
-        title={isEn ? "Settings" : "Pengaturan"}
+        title={isEn ? "Settings" : isSu ? "Pangaturan" : "Pengaturan"}
         backHref="/profil"
       />
 
       {/* Akun & Wilayah */}
       <section className="space-y-2">
         <h2 className="text-[13px] font-semibold text-[#546658]">
-          {isEn ? "Account & Region" : "Akun & Wilayah"}
+          {isEn
+            ? "Account & Region"
+            : isSu
+              ? "Akun & Wilayah"
+              : "Akun & Wilayah"}
         </h2>
         <div className="divide-y divide-[#F0F4EE] rounded-[20px] border border-[#E2E8DF] bg-white px-4 py-1 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)]">
           <button
@@ -68,7 +73,11 @@ export default function PengaturanPage() {
           >
             <div>
               <p className="text-[12.5px] font-semibold text-[#162619]">
-                {isEn ? "Edit Farmer Profile" : "Edit Profil Petani"}
+                {isEn
+                  ? "Edit Farmer Profile"
+                  : isSu
+                    ? "Robih Profil Patani"
+                    : "Edit Profil Petani"}
               </p>
               <p className="text-[11px] text-[#546658]">
                 {farmer.name}, {farmer.location}
@@ -77,18 +86,24 @@ export default function PengaturanPage() {
             <ChevronRight className="size-4 text-[#859689]" />
           </button>
 
-          <div className="flex items-center justify-between gap-3 py-3">
+          <div className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-[12.5px] font-semibold text-[#162619]">
-                {isEn ? "App & AI Language" : "Bahasa Aplikasi & AI"}
+                {isEn
+                  ? "App & AI Language"
+                  : isSu
+                    ? "Basa Aplikasi & AI"
+                    : "Bahasa Aplikasi & AI"}
               </p>
               <p className="text-[11px] text-[#546658]">
                 {isEn
-                  ? "Choose Indonesian or English"
-                  : "Pilih Bahasa Indonesia atau Inggris"}
+                  ? "Choose Indonesian, Sundanese (Kuningan), or English"
+                  : isSu
+                    ? "Pilih Basa Indonesia, Sunda Kuningan, atanapi Inggris"
+                    : "Pilih Bahasa Indonesia, Sunda (Kuningan), atau Inggris"}
               </p>
             </div>
-            <div className="inline-flex rounded-full border border-[#E2E8DF] bg-[#F6F8F4] p-0.5">
+            <div className="inline-flex flex-wrap gap-1 rounded-full border border-[#E2E8DF] bg-[#F6F8F4] p-0.5">
               <button
                 type="button"
                 onClick={() => {
@@ -102,6 +117,20 @@ export default function PengaturanPage() {
                 }`}
               >
                 Indonesia
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLanguage("su");
+                  showToast("Basa dirobih kana Basa Sunda Kuningan!", "info");
+                }}
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                  language === "su"
+                    ? "bg-[#1E6B38] text-white"
+                    : "text-[#546658] hover:text-[#162619]"
+                }`}
+              >
+                Sunda (Kuningan)
               </button>
               <button
                 type="button"
@@ -126,7 +155,9 @@ export default function PengaturanPage() {
               showToast(
                 isEn
                   ? `Weather location synced: ${farmer.location}`
-                  : `Lokasi cuaca disinkronkan: ${farmer.location}`,
+                  : isSu
+                    ? `Lokasi cuaca disinkronkeun: ${farmer.location}`
+                    : `Lokasi cuaca disinkronkan: ${farmer.location}`,
                 "info"
               )
             }
@@ -134,7 +165,11 @@ export default function PengaturanPage() {
           >
             <div>
               <p className="text-[12.5px] font-semibold text-[#162619]">
-                {isEn ? "Local Weather Location" : "Lokasi Cuaca Lokal"}
+                {isEn
+                  ? "Local Weather Location"
+                  : isSu
+                    ? "Lokasi Cuaca Lokal"
+                    : "Lokasi Cuaca Lokal"}
               </p>
               <p className="text-[11px] text-[#546658]">
                 {farmer.location} (BMKG)
@@ -148,33 +183,53 @@ export default function PengaturanPage() {
       {/* Preferensi Agen AI */}
       <section className="space-y-2">
         <h2 className="text-[13px] font-semibold text-[#546658]">
-          {isEn ? "AI Agent Preferences" : "Preferensi Agen AI"}
+          {isEn
+            ? "AI Agent Preferences"
+            : isSu
+              ? "Pilihan Agen AI"
+              : "Preferensi Agen AI"}
         </h2>
         <div className="divide-y divide-[#F0F4EE] rounded-[20px] border border-[#E2E8DF] bg-white px-4 py-1 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)]">
           {[
             {
               title: isEn
                 ? "Rain Warning Notifications"
-                : "Notifikasi Peringatan Hujan",
+                : isSu
+                  ? "Bewara Peringatan Hujan"
+                  : "Notifikasi Peringatan Hujan",
               sub: isEn
                 ? "Send alerts before spraying schedules"
-                : "Kirim peringatan sebelum jadwal semprot",
+                : isSu
+                  ? "Kintun bewara sateuacan jadwal nyemprot"
+                  : "Kirim peringatan sebelum jadwal semprot",
               val: rainAlert,
               setter: setRainAlert,
             },
             {
-              title: isEn ? "Field Data Saver Mode" : "Mode Hemat Data Kebun",
+              title: isEn
+                ? "Field Data Saver Mode"
+                : isSu
+                  ? "Mode Hemat Kuota Sawah"
+                  : "Mode Hemat Data Kebun",
               sub: isEn
                 ? "Compress scan photos on weak signal"
-                : "Kompres foto scan saat sinyal lemah",
+                : isSu
+                  ? "Kompres poto scan nalika sinyal lemah"
+                  : "Kompres foto scan saat sinyal lemah",
               val: dataSaver,
               setter: setDataSaver,
             },
             {
-              title: isEn ? "AI Voice Reply" : "Suara Balasan Agen AI",
+              title: isEn
+                ? "AI Voice Reply"
+                : isSu
+                  ? "Sora Waleran Agen AI"
+                  : "Suara Balasan Agen AI",
               sub: isEn
                 ? "Read recommendations aloud in active language"
-                : "Bacakan saran sesuai bahasa aplikasi aktif",
+                : isSu
+                  ? "Bacakeun saran nganggo Basa Sunda Kuningan"
+                  : "Bacakan saran sesuai bahasa aplikasi aktif",
               val: voiceReply,
               setter: setVoiceReply,
             },

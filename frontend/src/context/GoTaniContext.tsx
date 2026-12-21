@@ -32,6 +32,8 @@ import {
   type SumberJadwalApi,
 } from "@/api";
 
+import type { AppLang } from "@/lib/i18n";
+
 export interface LandItem {
   id: string;
   name: string;
@@ -113,7 +115,7 @@ export interface FarmerProfile {
 }
 
 interface GoTaniState {
-  language: "id" | "en";
+  language: AppLang;
   farmer: FarmerProfile;
   lands: LandItem[];
   activeLandId: string;
@@ -477,7 +479,7 @@ interface GoTaniContextValue extends GoTaniState {
   dashboardForecast: PrakiraanMendatangApi[];
   diagnosisHistory: RiwayatDiagnosaItemApi[];
   refreshFromApi: () => Promise<void>;
-  setLanguage: (lang: "id" | "en") => void;
+  setLanguage: (lang: AppLang) => void;
   setActiveLandId: (id: string) => void;
   setProactiveMode: (val: boolean) => void;
   updateFarmer: (patch: Partial<FarmerProfile>) => void;
@@ -720,10 +722,11 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
 
   const unreadCount = state.notifications.filter((n) => n.unread).length;
 
-  const setLanguage = (lang: "id" | "en") => {
+  const setLanguage = (lang: AppLang) => {
     setState((prev) => ({ ...prev, language: lang }));
     if (apiMode === "live") {
-      void updateProfil({ bahasa: lang }).catch(() => {});
+      // Backend kontrak v1.2 menerima "id" | "en", untuk "su" (Sunda Kuningan) tetap simpan "id" di server
+      void updateProfil({ bahasa: lang === "en" ? "en" : "id" }).catch(() => {});
     }
   };
 
