@@ -140,7 +140,12 @@ function parseForecast(value: unknown): BMKGForecast | null {
 
     const suhu = getNumber(value.t);
     const kelembapan = getNumber(value.hu);
-    const curahHujan = getNumber(value.tp);
+    const rainfallIsProvided =
+        value.tp !== undefined &&
+        value.tp !== null;
+    const curahHujan = rainfallIsProvided
+        ? getNumber(value.tp)
+        : null;
     const kondisi = getString(value.weather_desc);
     const kodeCuaca = getNumber(value.weather);
 
@@ -151,7 +156,8 @@ function parseForecast(value: unknown): BMKGForecast | null {
         ) ||
         suhu === null ||
         kelembapan === null ||
-        (curahHujan !== null && curahHujan < 0) ||
+        (rainfallIsProvided &&
+            (curahHujan === null || curahHujan < 0)) ||
         !kondisi
     ) {
         return null;
@@ -205,6 +211,39 @@ function getDominantCondition(
     return sorted[0]?.[0] ?? "Tidak diketahui";
 }
 
+// Slot prakiraan harian BMKG berdasarkan fixture yang diverifikasi.
+const EXPECTED_DAILY_FORECAST_TIMES = [
+    "01:00:00",
+    "04:00:00",
+    "07:00:00",
+    "10:00:00",
+    "13:00:00",
+    "16:00:00",
+    "19:00:00",
+    "22:00:00"
+] as const;
+
+// Total hujan hanya valid jika seluruh slot harian tersedia tepat satu kali.
+function hasCompleteDailyCoverage(
+    records: BMKGForecast[]
+): boolean {
+    if (
+        records.length !==
+        EXPECTED_DAILY_FORECAST_TIMES.length
+    ) {
+        return false;
+    }
+
+    const actualTimes = records
+        .map(record => record.localDateTime.slice(11))
+        .sort((a, b) => a.localeCompare(b));
+
+    return EXPECTED_DAILY_FORECAST_TIMES.every(
+        (expectedTime, index) =>
+            actualTimes[index] === expectedTime
+    );
+}
+
 // Menggabungkan data BMKG per tanggal lokal.
 function aggregateDailyForecast(
     entries: BMKGForecast[],
@@ -227,7 +266,9 @@ function aggregateDailyForecast(
                 record => record.suhu
             );
 
-            const hasCompleteRainfall = records.every(
+            const hasCompleteRainfall =
+                hasCompleteDailyCoverage(records) &&
+                records.every(
                 record => record.curahHujan !== null
             );
 
