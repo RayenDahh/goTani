@@ -2,14 +2,14 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, Search } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
 
 const FAQS = [
   {
     q: "Bagaimana cara scan daun agar akurat?",
-    a: "Arahkan kamera ke daun dengan cahaya cukup, aktifkan ikon petir (lampu kilat) saat mendung atau sore hari.",
+    a: "Arahkan kamera ke daun dengan cahaya cukup, aktifkan ikon petir (lampu kilat) saat mendung atau sore hari, atau unggah foto jelas dari galeri HP.",
   },
   {
     q: "Apakah GoTani butuh alat di sawah?",
@@ -17,19 +17,29 @@ const FAQS = [
   },
   {
     q: "Bagaimana cara kerja Agen AI otomatis?",
-    a: "Agen AI memantau prakiraan cuaca dan riwayat lahan, lalu menyusun rekomendasi jadwal perawatan yang selalu meminta persetujuanmu sebelum dijalankan.",
+    a: "Agen AI memantau prakiraan cuaca dan riwayat lahan, lalu menyusun rekomendasi jadwal perawatan yang selalu meminta persetujuanmu (human-in-the-loop) sebelum dijalankan.",
+  },
+  {
+    q: "Bagaimana cara menambah blok lahan baru?",
+    a: "Buka menu Lahan Saya lalu tekan tombol '+ Tambah'. Masukkan nama blok, komoditas, luas, dan lokasi untuk mulai dipantau Agen AI.",
   },
 ];
 
 export default function BantuanPage() {
   const { showToast } = useToast();
   const [openIndex, setOpenIndex] = useState<number | null>(0);
+  const [search, setSearch] = useState("");
+
+  const filteredFaqs = FAQS.filter(
+    (f) =>
+      f.q.toLowerCase().includes(search.toLowerCase()) ||
+      f.a.toLowerCase().includes(search.toLowerCase())
+  );
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="animate-fade-up mx-auto max-w-2xl space-y-5">
       <PageHeader title="Pusat Bantuan" backHref="/profil" />
 
-      {/* Help Hero Banner */}
       <section className="space-y-1.5 rounded-[20px] border border-[#C8E6D0] bg-[#E6F4EA] p-4 sm:p-5">
         <h2 className="text-[15px] font-bold text-[#143D22]">
           Butuh Bantuan Menggunakan GoTani?
@@ -39,14 +49,26 @@ export default function BantuanPage() {
         </p>
       </section>
 
+      {/* Live Search */}
+      <div className="flex items-center gap-2.5 rounded-[14px] border border-[#E2E8DF] bg-white px-3.5 py-2.5 focus-within:border-[#1E6B38]">
+        <Search className="size-4 text-[#859689]" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Cari topik bantuan (misal: scan, cuaca, jadwal)..."
+          className="w-full bg-transparent text-[13px] text-[#162619] outline-none placeholder:text-[#859689]"
+        />
+      </div>
+
       {/* FAQ Accordion */}
       <section className="space-y-2.5">
         <h2 className="text-[13px] font-semibold text-[#546658]">
-          Pertanyaan Umum
+          Pertanyaan Umum ({filteredFaqs.length})
         </h2>
 
         <div className="space-y-2.5">
-          {FAQS.map((item, idx) => {
+          {filteredFaqs.map((item, idx) => {
             const isOpen = openIndex === idx;
             return (
               <div
@@ -72,7 +94,7 @@ export default function BantuanPage() {
                   )}
                 </button>
                 {isOpen && (
-                  <p className="px-3.5 pb-3.5 text-[11.5px] leading-[17px] text-[#546658]">
+                  <p className="animate-fade-up px-3.5 pb-3.5 text-[11.5px] leading-[17px] text-[#546658]">
                     {item.a}
                   </p>
                 )}
@@ -82,7 +104,6 @@ export default function BantuanPage() {
         </div>
       </section>
 
-      {/* Hubungi Bantuan */}
       <section className="space-y-2.5">
         <h2 className="text-[13px] font-semibold text-[#546658]">
           Hubungi Bantuan
@@ -97,7 +118,10 @@ export default function BantuanPage() {
           <button
             type="button"
             onClick={() =>
-              showToast("Menghubungkan ke WhatsApp Pendamping Tani Kuningan...", "info")
+              showToast(
+                "Menghubungkan ke WhatsApp Pendamping Tani Kuningan...",
+                "info"
+              )
             }
             className="flex items-center justify-center rounded-[16px] border border-[#C8E6D0] bg-[#E6F4EA] py-3.5 text-[12.5px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#d7eedc]"
           >

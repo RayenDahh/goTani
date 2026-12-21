@@ -1,808 +1,721 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Camera,
-  CheckCircle2,
+  CameraOff,
+  Check,
   ImagePlus,
-  LoaderCircle,
+  Loader2,
   RefreshCw,
-  UploadCloud,
+  Sparkles,
+  Zap,
+  ZapOff,
 } from "lucide-react";
-import { getSupabaseBrowserClient } from "@/lib/supabase";
+import { useToast } from "@/components/ToastProvider";
+import { useGoTani } from "@/context/GoTaniContext";
 
-type Lahan = {
-  lahan_id: string;
-  nama_lahan: string;
-  komoditas: string;
-  varietas_padi: string;
-  fase_tanam: string | null;
-  usia_hst: number | null;
-};
-
-type LahanResponse = {
-  status?: string;
-  data?: { lahan?: Lahan[] };
-  error?: { message?: string };
-};
-
-type DiagnosisData = {
-  diagnosa_id: string;
-  tanggal: string;
-  hasil_deteksi: {
-    nama_opt: string;
-    opt_id: string;
-    kategori: string;
-    tingkat_keyakinan: number;
-    status_keyakinan: string;
-    perlu_foto_ulang: boolean;
-    pesan_foto_ulang: string | null;
-    rujuk_penyuluh: boolean;
-    alasan_rujukan: string | null;
-  };
-  analisis_cuaca: {
-    lokasi?: string;
-    kondisi?: string;
-    suhu_celcius?: number;
-    kelembapan_persen?: number;
-    dampak_ke_tanaman?: string;
-  } | null;
-  rekomendasi_pht: string[];
-  saran_jadwal_baru: {
-    judul_tugas: string;
-    tanggal_disarankan: string;
-    prioritas: string;
-  } | null;
-  disclaimer: string;
-};
-
-type ApiResponse = {
-  status?: string;
-  data?: DiagnosisData;
-  error?: {
-    code?: string;
-    message?: string;
-  };
-};
-
-const FASE_TANAM = [
-  { value: "persemaian", label: "Persemaian" },
-  { value: "vegetatif", label: "Vegetatif" },
-  { value: "primordia", label: "Primordia" },
-  { value: "bunting", label: "Bunting" },
-  { value: "berbunga", label: "Berbunga" },
-  { value: "pengisian_bulir", label: "Pengisian Bulir" },
-  { value: "pemasakan", label: "Pemasakan" },
-  { value: "panen", label: "Panen" },
-] as const;
-
-const MAX_FILE_SIZE = 8 * 1024 * 1024;
-
-function formatDate(value: string): string {
-  const date = new Date(`${value}T00:00:00+07:00`);
-
-  if (Number.isNaN(date.getTime())) return value;
-
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "Asia/Jakarta",
-  }).format(date);
+interface ScanScenario {
+  id: string;
+  label: string;
+  accuracy: string;
+  severity: string;
+  severityClass: string;
+  cropBadge: string;
+  disease: string;
+  description: string;
+  scheduleTitle: string;
+  landName: string;
+  steps: { title: string; detail: string }[];
 }
 
-function getFileExtension(file: File): string | null {
-  const extensions: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-  };
+const SCENARIOS: ScanScenario[] = [
+  {
+    id: "bercak",
+    label: "Bercak Daun",
+    accuracy: "96%",
+    severity: "Risiko Sedang",
+    severityClass: "bg-[#FEF3C7] text-[#B45309]",
+    cropBadge: "Cabai Rawit, Blok B",
+    disease: "Bercak Daun (Cercospora)",
+    description:
+      "Infeksi jamur pada daun akibat kelembapan tinggi. Segera tangani dalam 48 jam agar tidak menyebar ke tanaman sekitar.",
+    scheduleTitle: "Semprot Fungisida Nabati Mimba (Blok B)",
+    landName: "Blok B - Cabai",
+    steps: [
+      {
+        title: "Semprot Fungisida Nabati Mimba",
+        detail: "Lakukan penyemprotan merata pagi atau sore saat tidak hujan",
+      },
+      {
+        title: "Pangkas Daun Terinfeksi",
+        detail: "Buang daun berbercak & kurangi siraman berlebih",
+      },
+    ],
+  },
+  {
+    id: "kresek",
+    label: "Kresek Padi",
+    accuracy: "89%",
+    severity: "Risiko Tinggi",
+    severityClass: "bg-[#FEE2E2] text-[#DC2626]",
+    cropBadge: "Padi Ciherang, Blok A",
+    disease: "Hawar Daun Bakteri (Kresek)",
+    description:
+      "Kelembapan tinggi mempercepat penyebaran bakteri melalui percikan air hujan. Disarankan pengeringan berkala.",
+    scheduleTitle: "Keringkan Irigasi & Pantau Bercak Kresek",
+    landName: "Blok A - Padi",
+    steps: [
+      {
+        title: "Keringkan Lahan Secara Berkala",
+        detail: "Gunakan sistem pengairan intermitten selama 3–4 hari",
+      },
+      {
+        title: "Tunda Pemupukan Urea & Konsultasi PPL",
+        detail: "Hindari Nitrogen berlebih; konsultasikan tindakan lanjutan ke penyuluh",
+      },
+    ],
+  },
+  {
+    id: "sehat",
+    label: "Daun Sehat",
+    accuracy: "98%",
+    severity: "Kondisi Sehat",
+    severityClass: "bg-[#E6F4EA] text-[#1E6B38]",
+    cropBadge: "Padi Ciherang, Blok A",
+    disease: "Tanaman Padi Sehat",
+    description:
+      "Tidak ditemukan gejala serangan jamur, bakteri, maupun hama utama. Pertahankan pola pengairan dan pemupukan rutin.",
+    scheduleTitle: "Pemantauan Rutin Mingguan Blok A",
+    landName: "Blok A - Padi",
+    steps: [
+      {
+        title: "Lanjutkan Jadwal Pemupukan Berimbang",
+        detail: "Pertahankan jadwal NPK sesuai fase vegetatif",
+      },
+      {
+        title: "Pantau Cuaca & Kelembapan Berkala",
+        detail: "Scan ulang dalam 7 hari atau setelah hujan lebat",
+      },
+    ],
+  },
+];
 
-  return extensions[file.type] ?? null;
-}
+const SCAN_STAGES = [
+  "Mendeteksi pola bercak & warna daun...",
+  "Menyinkronkan data cuaca lokal BMKG...",
+  "Menyusun rekomendasi PHT berbasis AI...",
+];
+
+type CameraStatus = "starting" | "active" | "captured" | "error";
 
 export default function ScanPage() {
-  const [lahan, setLahan] = useState<Lahan[]>([]);
-  const [selectedLahanId, setSelectedLahanId] = useState("");
-  const [faseTanam, setFaseTanam] = useState("");
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [catatan, setCatatan] = useState("");
+  const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const mountedRef = useRef(true);
+  const objectUrlRef = useRef<string | null>(null);
+  const { showToast } = useToast();
+  const { addSchedule, recordAiAction, incrementScanCount } = useGoTani();
 
-  const [loadingLahan, setLoadingLahan] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [uploadedPath, setUploadedPath] = useState<string | null>(null);
-  const [diagnosis, setDiagnosis] = useState<DiagnosisData | null>(null);
-
-  const selectedLahan = lahan.find(
-    (item) => item.lahan_id === selectedLahanId
+  const [flashOn, setFlashOn] = useState(false);
+  const [facingMode, setFacingMode] = useState<"environment" | "user">(
+    "environment"
   );
+  const [cameraStatus, setCameraStatus] = useState<CameraStatus>("starting");
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [scenarioIdx, setScenarioIdx] = useState(0);
+  const [previewUrl, setPreviewUrl] = useState("/assets/scan-leaf-sample.jpg");
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanStageIdx, setScanStageIdx] = useState(0);
+  const [savedToSchedule, setSavedToSchedule] = useState(false);
 
-  // Ambil lahan milik pengguna yang sedang login.
-  useEffect(() => {
-    let cancelled = false;
+  const current = SCENARIOS[scenarioIdx];
 
-    async function loadLahan() {
-      setLoadingLahan(true);
-      setError(null);
-
-      try {
-        const supabase = getSupabaseBrowserClient();
-
-        const {
-          data: { session },
-          error: sessionError,
-        } = await supabase.auth.getSession();
-
-        if (sessionError) throw sessionError;
-
-        if (!session?.access_token) {
-          throw new Error("Sesi tidak ditemukan. Silakan login kembali.");
-        }
-
-        const apiBase =
-          process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
-
-        const response = await fetch(
-          `${apiBase.replace(/\/+$/, "")}/api/v1/lahan`,
-          {
-            headers: {
-              Authorization: `Bearer ${session.access_token}`,
-            },
-            cache: "no-store",
-          }
-        );
-
-        const result = (await response.json()) as LahanResponse;
-
-        if (!response.ok) {
-          throw new Error(
-            result.error?.message || "Gagal mengambil data lahan."
-          );
-        }
-
-        const list = result.data?.lahan;
-
-        if (result.status !== "success" || !Array.isArray(list)) {
-          throw new Error("Format data lahan tidak valid.");
-        }
-
-        if (cancelled) return;
-
-        setLahan(list);
-
-        const requestedId = new URLSearchParams(
-          window.location.search
-        ).get("lahan_id");
-
-        const preferred =
-          list.find((item) => item.lahan_id === requestedId) ?? list[0];
-
-        if (preferred) {
-          setSelectedLahanId(preferred.lahan_id);
-          setFaseTanam(preferred.fase_tanam ?? "");
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Gagal memuat data lahan."
-          );
-        }
-      } finally {
-        if (!cancelled) setLoadingLahan(false);
-      }
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
     }
-
-    void loadLahan();
-
-    return () => {
-      cancelled = true;
-    };
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
   }, []);
 
-  // Buat dan bersihkan URL pratinjau foto.
-  useEffect(() => {
-    if (!photo) {
-      setPreviewUrl(null);
-      return;
-    }
-
-    const objectUrl = URL.createObjectURL(photo);
-    setPreviewUrl(objectUrl);
-
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [photo]);
-
-  function handlePhotoChange(
-    event: React.ChangeEvent<HTMLInputElement>
-  ) {
-    const file = event.target.files?.[0];
-
-    if (!file) return;
-
-    setError(null);
-    setNotice(null);
-    setDiagnosis(null);
-    setUploadedPath(null);
-
-    if (!getFileExtension(file)) {
-      setPhoto(null);
-      event.target.value = "";
-      setError("Format foto harus JPG, PNG, atau WebP.");
-      return;
-    }
-
-    if (file.size > MAX_FILE_SIZE) {
-      setPhoto(null);
-      event.target.value = "";
-      setError("Ukuran foto maksimal 8 MB.");
-      return;
-    }
-
-    setPhoto(file);
-  }
-
-  async function handleDiagnosis(
-    event: React.FormEvent<HTMLFormElement>
-  ) {
-    event.preventDefault();
-
-    if (submitting) return;
-
-    setError(null);
-    setNotice(null);
-    setDiagnosis(null);
-
-    if (!selectedLahan) {
-      setError("Pilih lahan yang akan diperiksa.");
-      return;
-    }
-
-    if (selectedLahan.komoditas.toLowerCase() !== "padi") {
-      setError("Fitur diagnosis saat ini hanya mendukung komoditas padi.");
-      return;
-    }
-
-    if (!faseTanam) {
-      setError("Pilih fase tanam terlebih dahulu.");
-      return;
-    }
-
-    if (!photo && !uploadedPath) {
-      setError("Pilih foto daun tanaman terlebih dahulu.");
-      return;
-    }
-
-    setSubmitting(true);
-
+  const applyTorch = useCallback(async (enabled: boolean) => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track || typeof track.getCapabilities !== "function") return;
+    const capabilities = track.getCapabilities() as MediaTrackCapabilities & {
+      torch?: boolean;
+    };
+    if (!capabilities.torch) return;
     try {
-      const supabase = getSupabaseBrowserClient();
+      await track.applyConstraints({
+        advanced: [{ torch: enabled } as MediaTrackConstraintSet],
+      });
+    } catch {
+      // Abaikan jika perangkat tidak mendukung kontrol torch
+    }
+  }, []);
 
-      const {
-        data: { session },
-        error: sessionError,
-      } = await supabase.auth.getSession();
+  const startCamera = useCallback(
+    async (mode: "environment" | "user") => {
+      stopCamera();
+      setCameraStatus("starting");
+      setCameraError(null);
 
-      if (sessionError) throw sessionError;
-
-      if (!session?.access_token || !session.user.id) {
-        throw new Error("Sesi login tidak ditemukan. Silakan login kembali.");
-      }
-
-      let imagePath = uploadedPath;
-
-      // Upload hanya dilakukan sekali. Jika AI belum tersedia,
-      // foto yang sudah tersimpan dapat digunakan kembali saat mencoba ulang.
-      if (!imagePath) {
-        if (!photo) {
-          throw new Error("Foto belum dipilih.");
-        }
-
-        const extension = getFileExtension(photo);
-
-        if (!extension) {
-          throw new Error("Format foto tidak didukung.");
-        }
-
-        imagePath =
-          `${session.user.id}/${Date.now()}-${crypto.randomUUID()}.${extension}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from("padi")
-          .upload(imagePath, photo, {
-            cacheControl: "3600",
-            contentType: photo.type,
-            upsert: false,
-          });
-
-        if (uploadError) {
-          throw new Error(
-            `Gagal mengunggah foto: ${uploadError.message}`
-          );
-        }
-
-        setUploadedPath(imagePath);
-      }
-
-      // Signed URL privat hanya berlaku 15 menit.
-      const { data: signedImage, error: signedError } =
-        await supabase.storage
-          .from("padi")
-          .createSignedUrl(imagePath, 900);
-
-      if (signedError || !signedImage?.signedUrl) {
-        throw new Error(
-          "Foto tersimpan, tetapi gagal membuat URL akses sementara."
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices?.getUserMedia
+      ) {
+        setCameraStatus("error");
+        setCameraError(
+          "Browser tidak mendukung kamera langsung. Gunakan tombol Unggah Foto."
         );
+        return;
       }
 
-      const apiBase =
-        process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
-
-      const response = await fetch(
-        `${apiBase.replace(/\/+$/, "")}/api/v1/diagnosa`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({
-            lahan_id: selectedLahan.lahan_id,
-            image_url: signedImage.signedUrl,
-            fase_tanam: faseTanam,
-            catatan_petani: catatan.trim() || null,
-          }),
+      try {
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: mode },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+            audio: false,
+          });
+        } catch (err) {
+          if (
+            err instanceof DOMException &&
+            (err.name === "OverconstrainedError" || err.name === "NotFoundError")
+          ) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: false,
+            });
+          } else {
+            throw err;
+          }
         }
-      );
 
-      const result = (await response.json()) as ApiResponse;
-
-      if (!response.ok) {
-        if (result.error?.code === "AI_UNAVAILABLE") {
-          setNotice(
-            "Foto berhasil diunggah dan tersimpan. Layanan AI Agent belum tersedia, sehingga diagnosis belum dapat dijalankan. Foto dapat digunakan kembali saat layanan aktif."
-          );
-
-          setError(
-            result.error.message || "Layanan diagnosis belum tersedia."
-          );
+        if (!mountedRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
           return;
         }
 
-        throw new Error(
-          result.error?.message || "Permintaan diagnosis gagal."
-        );
-      }
+        streamRef.current = stream;
+        setCameraStatus("active");
 
-      if (result.status !== "success" || !result.data) {
-        throw new Error("Respons diagnosis dari server tidak valid.");
-      }
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setCameraStatus("error");
 
-      setDiagnosis(result.data);
-      setNotice("Diagnosis berhasil diterima dan disimpan.");
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Terjadi kesalahan saat memproses diagnosis."
-      );
-    } finally {
-      setSubmitting(false);
+        if (err instanceof DOMException) {
+          if (
+            err.name === "NotAllowedError" ||
+            err.name === "PermissionDeniedError"
+          ) {
+            setCameraError(
+              "Izin kamera ditolak. Izinkan akses kamera di browser atau gunakan Unggah Foto."
+            );
+          } else if (
+            err.name === "NotFoundError" ||
+            err.name === "DevicesNotFoundError"
+          ) {
+            setCameraError(
+              "Kamera tidak ditemukan di perangkat ini. Gunakan Unggah Foto."
+            );
+          } else if (err.name === "NotReadableError") {
+            setCameraError(
+              "Kamera sedang digunakan aplikasi lain. Tutup aplikasi tersebut lalu coba lagi."
+            );
+          } else {
+            setCameraError(
+              "Gagal mengakses kamera. Pastikan halaman dibuka lewat HTTPS atau localhost."
+            );
+          }
+        } else {
+          setCameraError(
+            "Gagal mengakses kamera. Gunakan tombol Unggah Foto sebagai alternatif."
+          );
+        }
+      }
+    },
+    [stopCamera]
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    startCamera("environment");
+
+    return () => {
+      mountedRef.current = false;
+      stopCamera();
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+      }
+    };
+  }, [startCamera, stopCamera]);
+
+  useEffect(() => {
+    if (cameraStatus === "active" && videoRef.current && streamRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+        videoRef.current.play().catch(() => {});
+      }
     }
-  }
+  }, [cameraStatus]);
 
-  function handleNewPhoto() {
-    setPhoto(null);
-    setUploadedPath(null);
-    setDiagnosis(null);
-    setError(null);
-    setNotice(null);
-  }
+  useEffect(() => {
+    if (cameraStatus === "active") {
+      applyTorch(flashOn);
+    }
+  }, [flashOn, cameraStatus, applyTorch]);
+
+  const triggerScan = (nextScenarioIdx?: number) => {
+    setIsScanning(true);
+    setSavedToSchedule(false);
+    setScanStageIdx(0);
+
+    setTimeout(() => setScanStageIdx(1), 500);
+    setTimeout(() => setScanStageIdx(2), 1000);
+    setTimeout(() => {
+      if (typeof nextScenarioIdx === "number") {
+        setScenarioIdx(nextScenarioIdx);
+      }
+      setIsScanning(false);
+      incrementScanCount();
+      showToast("Analisis AI selesai dengan akurasi tinggi!");
+    }, 1500);
+  };
+
+  const handleCaptureAndScan = () => {
+    if (cameraStatus === "active" && videoRef.current && canvasRef.current) {
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      const width = video.videoWidth || 640;
+      const height = video.videoHeight || 480;
+      canvas.width = width;
+      canvas.height = height;
+
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(video, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+        if (objectUrlRef.current) {
+          URL.revokeObjectURL(objectUrlRef.current);
+          objectUrlRef.current = null;
+        }
+        setPreviewUrl(dataUrl);
+        stopCamera();
+        setCameraStatus("captured");
+      }
+    }
+    triggerScan();
+  };
+
+  const handleSwitchCamera = () => {
+    const nextMode = facingMode === "environment" ? "user" : "environment";
+    setFacingMode(nextMode);
+    startCamera(nextMode);
+    showToast(
+      nextMode === "environment"
+        ? "Beralih ke kamera belakang"
+        : "Beralih ke kamera depan",
+      "info"
+    );
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+    }
+    const url = URL.createObjectURL(file);
+    objectUrlRef.current = url;
+    stopCamera();
+    setPreviewUrl(url);
+    setCameraStatus("captured");
+    triggerScan();
+    e.target.value = "";
+  };
+
+  const handleSaveSchedule = () => {
+    addSchedule({
+      dayNum: "11",
+      time: "08:00",
+      title: current.scheduleTitle,
+      subtitle: `${current.cropBadge} (dari Scan AI)`,
+      landName: current.landName,
+      activityType: "Semprot Hama",
+      status: "Terjadwal",
+      accent: "#2E9E53",
+      fromAi: true,
+    });
+    recordAiAction(
+      `Jadwal dibuat dari Scan: ${current.disease}`,
+      `Tindakan ${current.disease} Dijadwalkan`,
+      `${current.scheduleTitle} berhasil masuk ke agenda hari ini.`
+    );
+    setSavedToSchedule(true);
+    showToast("Berhasil disimpan ke Jadwal Perawatan!");
+    setTimeout(() => router.push("/jadwal"), 650);
+  };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      {/* Header */}
-      <header className="flex items-center gap-3">
-        <Link
-          href="/lahan"
-          aria-label="Kembali ke daftar lahan"
-          className="flex size-10 items-center justify-center rounded-full border border-[#E2E8DF] bg-white text-[#162619] hover:bg-[#F6F8F4]"
-        >
-          <ArrowLeft className="size-[18px]" />
-        </Link>
+    <div className="animate-fade-up -mx-4 -mt-5 overflow-hidden bg-[#0E2316] sm:-mx-6 lg:mx-0 lg:mt-0 lg:grid lg:min-h-[calc(100vh-8rem)] lg:grid-cols-12 lg:rounded-[28px] lg:shadow-[0px_8px_24px_0px_rgba(20,61,33,0.14)]">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleFileChange}
+        className="hidden"
+      />
+      <canvas ref={canvasRef} className="hidden" />
 
-        <div>
-          <h1 className="text-[20px] font-bold text-[#162619] lg:text-[24px]">
-            Scan Penyakit Tanaman
-          </h1>
-          <p className="text-[12px] text-[#546658]">
-            Unggah foto daun padi untuk memulai pemeriksaan.
-          </p>
-        </div>
-      </header>
+      {/* Camera Viewfinder */}
+      <div
+        className={`relative flex min-h-[430px] flex-col justify-between overflow-hidden px-5 pb-8 pt-5 transition-all lg:col-span-6 lg:min-h-full lg:p-6 ${
+          flashOn
+            ? "bg-gradient-to-b from-[#173B24] via-[#27633E] to-[#13331F]"
+            : "bg-gradient-to-b from-[#0E2417] via-[#1B432A] to-[#102919]"
+        }`}
+      >
+        {cameraStatus === "active" ? (
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className={`absolute inset-0 size-full object-cover transition-all duration-300 ${
+              facingMode === "user" ? "scale-x-[-1]" : ""
+            } ${flashOn ? "brightness-115" : "brightness-95"}`}
+          />
+        ) : (
+          <img
+            src={previewUrl}
+            alt="Pratinjau kamera daun tanaman"
+            className={`absolute inset-0 size-full object-cover transition-all duration-300 ${
+              cameraStatus === "captured"
+                ? flashOn
+                  ? "opacity-90 brightness-110"
+                  : "opacity-85"
+                : flashOn
+                  ? "opacity-55 brightness-125"
+                  : "opacity-35"
+            } ${isScanning ? "scale-105 blur-[1px]" : "scale-100"}`}
+          />
+        )}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-black/60"
+        />
+        {flashOn && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-radial from-[#FEF9C3]/25 via-transparent to-transparent"
+          />
+        )}
 
-      {/* Main Form */}
-      <form onSubmit={handleDiagnosis} className="space-y-5">
-        <section className="space-y-4 rounded-[22px] border border-[#E2E8DF] bg-white p-4 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] sm:p-5">
-          <div>
-            <h2 className="text-[15px] font-bold text-[#162619]">
-              1. Pilih Lahan
-            </h2>
-            <p className="mt-1 text-[11px] text-[#859689]">
-              Diagnosis akan disimpan pada lahan yang dipilih.
-            </p>
-          </div>
-
-          {loadingLahan ? (
-            <p className="text-[13px] text-[#546658]">
-              Memuat daftar lahan...
-            </p>
-          ) : lahan.length === 0 ? (
-            <div className="rounded-[14px] bg-[#F6F8F4] p-4">
-              <p className="text-[13px] text-[#546658]">
-                Belum ada lahan aktif untuk diperiksa.
-              </p>
-              <Link
-                href="/lahan/tambah"
-                className="mt-3 inline-flex rounded-full bg-[#1E6B38] px-4 py-2 text-[12px] font-semibold text-white"
-              >
-                Tambah Lahan
-              </Link>
-            </div>
-          ) : (
-            <>
-              <select
-                value={selectedLahanId}
-                onChange={(event) => {
-                  const nextId = event.target.value;
-                  const nextLahan = lahan.find(
-                    (item) => item.lahan_id === nextId
-                  );
-
-                  setSelectedLahanId(nextId);
-                  setFaseTanam(nextLahan?.fase_tanam ?? "");
-                  setDiagnosis(null);
-                  setError(null);
-                  setNotice(null);
-                }}
-                className="w-full rounded-[13px] border border-[#C8E6D0] bg-[#F6F8F4] px-3.5 py-3 text-[13px] font-medium text-[#162619] outline-none focus:border-[#1E6B38]"
-              >
-                {lahan.map((item) => (
-                  <option key={item.lahan_id} value={item.lahan_id}>
-                    {item.nama_lahan} — {item.varietas_padi}
-                  </option>
-                ))}
-              </select>
-
-              {selectedLahan && (
-                <div className="rounded-[14px] bg-[#F6F8F4] p-3">
-                  <p className="text-[13px] font-semibold text-[#162619]">
-                    {selectedLahan.nama_lahan}
-                  </p>
-                  <p className="mt-1 text-[11px] text-[#546658]">
-                    {selectedLahan.komoditas.toUpperCase()} •{" "}
-                    {selectedLahan.varietas_padi}
-                    {selectedLahan.usia_hst !== null
-                      ? ` • ${selectedLahan.usia_hst} HST`
-                      : ""}
-                  </p>
-                </div>
+        {/* Top Camera Nav */}
+        <div className="relative z-10 flex items-center justify-between">
+          <Link
+            href="/beranda"
+            aria-label="Kembali ke Beranda"
+            className="flex size-[38px] items-center justify-center rounded-full bg-white/16 text-white backdrop-blur-md transition-colors hover:bg-white/25"
+          >
+            <ArrowLeft className="size-[18px]" />
+          </Link>
+          <div className="text-center">
+            <h1 className="text-[15px] font-semibold text-white">
+              Scan Penyakit AI
+            </h1>
+            <div className="mt-0.5 flex items-center justify-center gap-1.5">
+              {cameraStatus === "active" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#143D22]/80 px-2 py-0.5 text-[10px] font-semibold text-[#4ADE80]">
+                  <span className="size-1.5 animate-pulse rounded-full bg-[#4ADE80]" />
+                  Kamera Aktif
+                </span>
               )}
-            </>
-          )}
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="fase-tanam"
-              className="block text-[12px] font-semibold text-[#162619]"
-            >
-              Fase Tanam
-            </label>
-
-            <select
-              id="fase-tanam"
-              value={faseTanam}
-              onChange={(event) => setFaseTanam(event.target.value)}
-              disabled={!selectedLahan}
-              className="w-full rounded-[13px] border border-[#E2E8DF] bg-white px-3.5 py-3 text-[13px] text-[#162619] outline-none focus:border-[#1E6B38] disabled:bg-gray-100"
-            >
-              <option value="">Pilih fase tanam</option>
-              {FASE_TANAM.map((fase) => (
-                <option key={fase.value} value={fase.value}>
-                  {fase.label}
-                </option>
-              ))}
-            </select>
-
-            {!selectedLahan?.fase_tanam && selectedLahan && (
-              <p className="text-[11px] text-amber-700">
-                Fase tanam belum tercatat pada data lahan. Pilih kondisi tanaman saat ini.
-              </p>
-            )}
-          </div>
-        </section>
-
-        {/* Photo */}
-        <section className="space-y-4 rounded-[22px] border border-[#E2E8DF] bg-white p-4 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] sm:p-5">
-          <div>
-            <h2 className="text-[15px] font-bold text-[#162619]">
-              2. Foto Daun Tanaman
-            </h2>
-            <p className="mt-1 text-[11px] text-[#859689]">
-              Gunakan foto yang jelas, dekat, dan memiliki pencahayaan cukup.
-            </p>
-          </div>
-
-          {previewUrl ? (
-            <div className="space-y-3">
-              <div className="overflow-hidden rounded-[16px] bg-[#102919]">
-                <img
-                  src={previewUrl}
-                  alt="Pratinjau foto tanaman yang dipilih"
-                  className="max-h-[420px] w-full object-contain"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[11px] text-[#546658]">
-                  {photo?.name}{" "}
-                  {photo
-                    ? `• ${(photo.size / (1024 * 1024)).toFixed(2)} MB`
-                    : ""}
-                </p>
-
-                <button
-                  type="button"
-                  onClick={handleNewPhoto}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8DF] px-3 py-2 text-[11px] font-semibold text-[#546658]"
-                >
-                  <RefreshCw className="size-3.5" />
-                  Ganti Foto
-                </button>
-              </div>
+              {flashOn && (
+                <span className="inline-block rounded-full bg-[#FEF3C7]/20 px-2 py-0.5 text-[10px] font-semibold text-[#FDE047]">
+                  Flash Aktif
+                </span>
+              )}
             </div>
-          ) : (
-            <label className="flex min-h-[210px] cursor-pointer flex-col items-center justify-center gap-3 rounded-[18px] border-2 border-dashed border-[#C8E6D0] bg-[#F6F8F4] px-4 py-7 text-center transition-colors hover:bg-[#E6F4EA]">
-              <span className="flex size-14 items-center justify-center rounded-full bg-[#E6F4EA] text-[#1E6B38]">
-                <ImagePlus className="size-7" />
-              </span>
-
-              <span>
-                <span className="block text-[13px] font-semibold text-[#162619]">
-                  Pilih Foto atau Buka Kamera
-                </span>
-                <span className="mt-1 block text-[11px] text-[#859689]">
-                  JPG, PNG, atau WebP • Maksimal 8 MB
-                </span>
-              </span>
-
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                capture="environment"
-                onChange={handlePhotoChange}
-                className="sr-only"
-              />
-            </label>
-          )}
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="catatan-petani"
-              className="block text-[12px] font-semibold text-[#162619]"
+          </div>
+          <div className="flex items-center gap-1.5">
+            {cameraStatus === "active" && (
+              <button
+                type="button"
+                onClick={handleSwitchCamera}
+                aria-label="Ganti Kamera Depan atau Belakang"
+                className="flex size-[38px] items-center justify-center rounded-full bg-white/16 text-white backdrop-blur-md transition-all hover:bg-white/25 active:scale-95"
+              >
+                <RefreshCw className="size-[17px]" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFlashOn((prev) => !prev);
+                showToast(
+                  !flashOn
+                    ? "Flash kamera diaktifkan"
+                    : "Flash kamera dimatikan",
+                  "info"
+                );
+              }}
+              aria-label={flashOn ? "Matikan Flash" : "Aktifkan Flash"}
+              className={`flex size-[38px] items-center justify-center rounded-full backdrop-blur-md transition-all active:scale-95 ${
+                flashOn
+                  ? "bg-[#FDE047] text-[#143D22]"
+                  : "bg-white/16 text-white hover:bg-white/25"
+              }`}
             >
-              Catatan Gejala (Opsional)
-            </label>
+              {flashOn ? (
+                <Zap className="size-[18px] fill-current" />
+              ) : (
+                <ZapOff className="size-[18px]" />
+              )}
+            </button>
+          </div>
+        </div>
 
-            <textarea
-              id="catatan-petani"
-              value={catatan}
-              onChange={(event) => setCatatan(event.target.value)}
-              maxLength={2000}
-              rows={3}
-              placeholder="Contoh: Ujung daun menguning dan muncul bercak kecokelatan..."
-              className="w-full resize-y rounded-[13px] border border-[#E2E8DF] bg-[#F6F8F4] px-3.5 py-3 text-[12px] text-[#162619] outline-none placeholder:text-[#859689] focus:border-[#1E6B38]"
+        {/* AI Leaf Scanner Reticle */}
+        <div className="relative z-10 my-6 flex flex-col items-center justify-center">
+          <div className="relative flex h-[210px] w-[240px] items-center justify-center rounded-3xl">
+            <span className="absolute left-0 top-0 size-8 rounded-tl-2xl border-l-[3px] border-t-[3px] border-[#4ADE80]" />
+            <span className="absolute right-0 top-0 size-8 rounded-tr-2xl border-r-[3px] border-t-[3px] border-[#4ADE80]" />
+            <span className="absolute bottom-0 left-0 size-8 rounded-bl-2xl border-b-[3px] border-l-[3px] border-[#4ADE80]" />
+            <span className="absolute bottom-0 right-0 size-8 rounded-br-2xl border-b-[3px] border-r-[3px] border-[#4ADE80]" />
+
+            {/* Animated Laser Line */}
+            <div
+              className={`absolute inset-x-3 h-[2px] bg-gradient-to-r from-transparent via-[#4ADE80] to-transparent shadow-[0_0_14px_#4ADE80] ${
+                isScanning ? "animate-scan-laser" : "top-1/2 -translate-y-1/2"
+              }`}
             />
 
-            <p className="text-right text-[10px] text-[#859689]">
-              {catatan.length}/2000
-            </p>
+            {isScanning ? (
+              <div className="flex flex-col items-center gap-2 rounded-2xl bg-[#0E2316]/85 px-4 py-3 text-center backdrop-blur-md">
+                <Loader2 className="size-5 animate-spin text-[#4ADE80]" />
+                <span className="text-[11px] font-semibold text-white">
+                  {SCAN_STAGES[scanStageIdx]}
+                </span>
+              </div>
+            ) : cameraStatus === "starting" ? (
+              <div className="flex flex-col items-center gap-2 rounded-2xl bg-[#0E2316]/80 px-4 py-3 text-center backdrop-blur-md">
+                <Loader2 className="size-5 animate-spin text-[#4ADE80]" />
+                <span className="text-[11px] font-semibold text-white">
+                  Membuka kamera...
+                </span>
+              </div>
+            ) : cameraStatus === "error" ? (
+              <div className="flex max-w-[210px] flex-col items-center gap-1.5 rounded-2xl bg-[#0E2316]/85 px-3.5 py-3 text-center backdrop-blur-md">
+                <CameraOff className="size-5 text-[#FBBF24]" />
+                <span className="text-[10.5px] leading-4 font-medium text-[#FEF3C7]">
+                  {cameraError ?? "Kamera tidak tersedia"}
+                </span>
+              </div>
+            ) : cameraStatus === "active" ? (
+              <div className="rounded-xl border border-[#4ADE80]/50 bg-[#0E2316]/65 px-3 py-1.5 text-[10px] font-semibold text-[#D8F3DF] backdrop-blur-sm">
+                Arahkan kamera ke daun tanaman
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-[#FBBF24] bg-[#FBBF24]/15 px-3 py-1.5 text-[10px] font-semibold text-[#FEF3C7]">
+                {current.id === "sehat"
+                  ? "Daun Tampak Sehat"
+                  : "Area Gejala Terdeteksi"}
+              </div>
+            )}
           </div>
-        </section>
+        </div>
 
-        {/* Error and Notice */}
-        {error && (
-          <div className="rounded-[14px] border border-red-200 bg-red-50 p-3.5">
-            <p className="text-[12px] font-semibold text-red-700">
-              {error}
-            </p>
+        {/* Confidence Tag & Interactive Capture Controls */}
+        <div className="relative z-10 flex flex-col items-center gap-3">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#4ADE80] bg-[#143D22]/90 px-3.5 py-1.5 backdrop-blur-md">
+            <span className="size-2 animate-pulse rounded-full bg-[#4ADE80]" />
+            <span className="text-[11px] font-semibold text-white">
+              {isScanning
+                ? "Memindai daun..."
+                : cameraStatus === "active"
+                  ? "Siap memotret & menganalisis daun"
+                  : `AI Terdeteksi (Akurasi ${current.accuracy})`}
+            </span>
           </div>
-        )}
 
-        {notice && (
-          <div className="rounded-[14px] border border-[#C8E6D0] bg-[#E6F4EA] p-3.5">
-            <p className="text-[12px] font-medium text-[#1E6B38]">
-              {notice}
-            </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {cameraStatus === "active" ? (
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={handleCaptureAndScan}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#2E9E53] px-4 py-2 text-[11.5px] font-semibold text-white shadow transition-all hover:bg-[#1E6B38] active:scale-95 disabled:opacity-60"
+              >
+                <Camera className="size-3.5" />
+                <span>Foto & Pindai</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={isScanning || cameraStatus === "starting"}
+                  onClick={() => startCamera(facingMode)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#2E9E53] px-4 py-2 text-[11.5px] font-semibold text-white shadow transition-all hover:bg-[#1E6B38] active:scale-95 disabled:opacity-60"
+                >
+                  <Camera className="size-3.5" />
+                  <span>
+                    {cameraStatus === "error"
+                      ? "Coba Kamera Lagi"
+                      : "Buka Kamera"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isScanning}
+                  onClick={() => triggerScan()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-2 text-[11.5px] font-medium text-white backdrop-blur-md transition-colors hover:bg-white/25 disabled:opacity-60"
+                >
+                  <Sparkles className="size-3.5" />
+                  <span>Pindai Foto Ini</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-2 text-[11.5px] font-medium text-[#D8F3DF] backdrop-blur-md transition-colors hover:bg-white/25 disabled:opacity-60"
+            >
+              <ImagePlus className="size-3.5" />
+              <span>Unggah Foto</span>
+            </button>
           </div>
-        )}
+        </div>
+      </div>
 
-        {/* Submit */}
-        <button
-          type="submit"
-          disabled={
-            loadingLahan ||
-            submitting ||
-            lahan.length === 0 ||
-            !selectedLahan
-          }
-          className="flex w-full items-center justify-center gap-2 rounded-[16px] bg-[#1E6B38] px-4 py-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#143D22] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {submitting ? (
-            <>
-              <LoaderCircle className="size-4 animate-spin" />
-              Mengunggah dan memproses...
-            </>
-          ) : uploadedPath ? (
-            <>
-              <RefreshCw className="size-4" />
-              Coba Diagnosis Lagi
-            </>
-          ) : (
-            <>
-              <UploadCloud className="size-4" />
-              Unggah Foto & Mulai Diagnosis
-            </>
-          )}
-        </button>
-      </form>
+      {/* AI Diagnosis Sheet */}
+      <div className="relative z-20 -mt-5 flex flex-col justify-between gap-4 rounded-t-[28px] bg-white px-5 pb-8 pt-3 shadow-[0px_8px_24px_0px_rgba(20,61,33,0.14)] lg:col-span-6 lg:mt-0 lg:rounded-none lg:p-7">
+        <div className="space-y-4">
+          <div className="flex justify-center lg:hidden">
+            <div className="h-1 w-10 rounded-full bg-[#D4DDD1]" />
+          </div>
 
-      {/* Diagnosis Result */}
-      {diagnosis && (
-        <section className="space-y-4 rounded-[22px] border border-[#C8E6D0] bg-white p-4 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] sm:p-5">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="size-5 text-[#1E6B38]" />
-            <h2 className="text-[16px] font-bold text-[#162619]">
-              Hasil Diagnosis
+          {/* Interactive Sample Scenario Switcher */}
+          <div className="space-y-1.5">
+            <p className="flex items-center gap-1 text-[10.5px] font-semibold text-[#859689] uppercase">
+              <Sparkles className="size-3 text-[#1E6B38]" />
+              <span>Simulasi Hasil Deteksi AI</span>
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {SCENARIOS.map((sc, idx) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  disabled={isScanning}
+                  onClick={() => triggerScan(idx)}
+                  className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-all active:scale-95 ${
+                    idx === scenarioIdx
+                      ? "bg-[#143D22] text-white"
+                      : "border border-[#E2E8DF] bg-[#F6F8F4] text-[#546658] hover:border-[#C8E6D0]"
+                  }`}
+                >
+                  {sc.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Diagnosis Header */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${current.severityClass}`}
+              >
+                {current.severity}
+              </span>
+              <span className="rounded-full bg-[#E6F4EA] px-2.5 py-1 text-[11px] font-semibold text-[#1E6B38]">
+                {current.cropBadge}
+              </span>
+            </div>
+            <h2 className="text-[19px] font-bold text-[#162619] lg:text-[22px]">
+              {current.disease}
             </h2>
-          </div>
-
-          <div className="rounded-[15px] bg-[#F6F8F4] p-4">
-            <p className="text-[11px] text-[#859689]">
-              Hasil deteksi
+            <p className="text-[12px] leading-[18px] text-[#546658]">
+              {current.description}
             </p>
-            <h3 className="mt-1 text-[18px] font-bold text-[#162619]">
-              {diagnosis.hasil_deteksi.nama_opt}
-            </h3>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <span className="rounded-full bg-[#E6F4EA] px-3 py-1 text-[11px] font-semibold text-[#1E6B38]">
-                Keyakinan{" "}
-                {Math.round(
-                  diagnosis.hasil_deteksi.tingkat_keyakinan * 100
-                )}
-                %
-              </span>
-              <span className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#546658]">
-                {diagnosis.hasil_deteksi.status_keyakinan}
-              </span>
-            </div>
           </div>
 
-          {diagnosis.hasil_deteksi.perlu_foto_ulang && (
-            <div className="rounded-[14px] bg-amber-50 p-3">
-              <p className="text-[12px] font-semibold text-amber-800">
-                Foto perlu diulang
-              </p>
-              <p className="mt-1 text-[11px] text-amber-700">
-                {diagnosis.hasil_deteksi.pesan_foto_ulang}
-              </p>
-            </div>
-          )}
-
-          {diagnosis.hasil_deteksi.rujuk_penyuluh && (
-            <div className="rounded-[14px] bg-amber-50 p-3">
-              <p className="text-[12px] font-semibold text-amber-800">
-                Disarankan berkonsultasi dengan penyuluh
-              </p>
-              <p className="mt-1 text-[11px] text-amber-700">
-                {diagnosis.hasil_deteksi.alasan_rujukan}
-              </p>
-            </div>
-          )}
-
-          {diagnosis.analisis_cuaca && (
-            <div className="space-y-1 rounded-[14px] border border-[#E2E8DF] p-3">
-              <h3 className="text-[12px] font-semibold text-[#162619]">
-                Analisis Cuaca
-              </h3>
-              <p className="text-[12px] text-[#546658]">
-                {diagnosis.analisis_cuaca.lokasi || "Lokasi lahan"}
-                {" • "}
-                {diagnosis.analisis_cuaca.kondisi || "Kondisi tidak tersedia"}
-              </p>
-              {diagnosis.analisis_cuaca.dampak_ke_tanaman && (
-                <p className="text-[11px] leading-5 text-[#546658]">
-                  {diagnosis.analisis_cuaca.dampak_ke_tanaman}
-                </p>
-              )}
-            </div>
-          )}
-
-          {diagnosis.rekomendasi_pht.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-[13px] font-semibold text-[#162619]">
-                Rekomendasi Pengendalian Hama Terpadu
-              </h3>
-              <ol className="space-y-2">
-                {diagnosis.rekomendasi_pht.map((item, index) => (
-                  <li
-                    key={`${index}-${item}`}
-                    className="flex gap-2.5 rounded-[12px] bg-[#F6F8F4] p-3"
-                  >
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-[11px] font-bold text-white">
-                      {index + 1}
-                    </span>
-                    <p className="text-[12px] leading-5 text-[#35483A]">
-                      {item}
+          {/* Rekomendasi Penanganan */}
+          <div className="space-y-2.5">
+            <h3 className="text-[14px] font-semibold text-[#162619]">
+              Rekomendasi Penanganan (PHT)
+            </h3>
+            <div className="space-y-2.5">
+              {current.steps.map((step, i) => (
+                <div
+                  key={step.title}
+                  className="flex items-center gap-3 rounded-[16px] border border-[#E2E8DF] bg-[#F6F8F4] p-3"
+                >
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-[12px] font-bold text-white">
+                    {i + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-semibold text-[#162619]">
+                      {step.title}
                     </p>
-                  </li>
-                ))}
-              </ol>
+                    <p className="text-[11px] text-[#546658]">{step.detail}</p>
+                  </div>
+                </div>
+              ))}
             </div>
-          )}
+            <p className="text-[10.5px] leading-4 text-[#859689]">
+              *Hasil ini merupakan bantuan AI dan bukan pengganti penyuluh
+              lapangan (PPL). Untuk dosis pestisida, konsultasikan dengan PPL
+              setempat.
+            </p>
+          </div>
+        </div>
 
-          {diagnosis.saran_jadwal_baru && (
-            <div className="rounded-[14px] border border-[#C8E6D0] p-3">
-              <p className="text-[12px] font-semibold text-[#1E6B38]">
-                Saran Jadwal Perawatan
-              </p>
-              <p className="mt-1 text-[12px] font-semibold text-[#162619]">
-                {diagnosis.saran_jadwal_baru.judul_tugas}
-              </p>
-              <p className="mt-1 text-[11px] text-[#546658]">
-                {formatDate(
-                  diagnosis.saran_jadwal_baru.tanggal_disarankan
-                )}
-                {" • Prioritas "}
-                {diagnosis.saran_jadwal_baru.prioritas}
-              </p>
-              <p className="mt-2 text-[10px] text-[#859689]">
-                Usulan ini belum disimpan sebagai jadwal.
-              </p>
-            </div>
-          )}
-
-          <p className="text-[10px] leading-5 text-[#859689]">
-            {diagnosis.disclaimer}
-          </p>
-
-          <p className="text-[10px] text-[#859689]">
-            ID Diagnosis: {diagnosis.diagnosa_id}
-          </p>
-        </section>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-3 text-[12px]">
-        <Link
-          href="/lahan"
-          className="font-semibold text-[#1E6B38] hover:underline"
-        >
-          Kembali ke Daftar Lahan
-        </Link>
-
-        <Link
-          href="/asisten"
-          className="font-semibold text-[#1E6B38] hover:underline"
-        >
-          Tanya Agen AI
-        </Link>
+        {/* Action Buttons */}
+        <div className="flex items-center gap-2.5 pt-2">
+          <button
+            type="button"
+            disabled={isScanning || savedToSchedule}
+            onClick={handleSaveSchedule}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-[16px] px-4 py-3.5 text-[13px] font-semibold text-white transition-all active:scale-[0.98] disabled:opacity-70 ${
+              savedToSchedule
+                ? "bg-[#2E9E53]"
+                : "bg-[#1E6B38] hover:bg-[#143D22]"
+            }`}
+          >
+            {savedToSchedule && <Check className="size-4" />}
+            <span>
+              {savedToSchedule
+                ? "Tersimpan di Jadwal!"
+                : "Simpan ke Jadwal Perawatan"}
+            </span>
+          </button>
+          <Link
+            href="/asisten"
+            className="shrink-0 rounded-[16px] bg-[#E6F4EA] px-4 py-3.5 text-[13px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#d7eedc]"
+          >
+            Tanya AI
+          </Link>
+        </div>
       </div>
     </div>
   );

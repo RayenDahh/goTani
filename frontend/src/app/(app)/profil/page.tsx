@@ -4,9 +4,11 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { CalendarCheck2, Leaf, Settings } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
+import { useGoTani } from "@/context/GoTaniContext";
 
 export default function ProfilPage() {
   const { showToast } = useToast();
+  const { farmer, lands, agentLogs } = useGoTani();
   const [autoWeather, setAutoWeather] = useState(true);
   const [earlyPestAlert, setEarlyPestAlert] = useState(true);
   const [sundaVoice, setSundaVoice] = useState(true);
@@ -22,8 +24,7 @@ export default function ProfilPage() {
   };
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
+    <div className="animate-fade-up space-y-5">
       <header className="flex items-center justify-between">
         <h1 className="text-[20px] font-bold text-[#162619] lg:text-[24px]">
           Profil &amp; Agen AI
@@ -37,11 +38,8 @@ export default function ProfilPage() {
         </Link>
       </header>
 
-      {/* Main Grid */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Left Column: Hero Profile Card + Autonomy */}
         <div className="space-y-5 lg:col-span-7">
-          {/* Farmer Profile Hero Card */}
           <section
             className="space-y-3.5 rounded-[22px] p-4 text-white shadow-[0px_4px_14px_0px_rgba(20,61,33,0.12)] sm:p-5"
             style={{
@@ -51,37 +49,40 @@ export default function ProfilPage() {
           >
             <div className="flex items-center gap-3">
               <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-[#E6F4EA] text-[16px] font-bold text-[#143D22]">
-                PA
+                {farmer.initials}
               </div>
               <div className="min-w-0">
-                <h2 className="text-[16px] font-bold text-white">Pak Asep</h2>
+                <h2 className="text-[16px] font-bold text-white">
+                  {farmer.name}
+                </h2>
                 <p className="text-[11px] text-[#C8E6D0]">
-                  Kab. Kuningan, Jawa Barat • 2 Lahan Aktif
+                  {farmer.location} • {lands.length} Lahan Aktif
                 </p>
               </div>
             </div>
 
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-[12px] bg-white/14 px-2.5 py-2">
-                <p className="text-[10px] text-[#C8E6D0]">Total Luas</p>
-                <p className="text-[12.5px] font-semibold text-white">1.8 Ha</p>
+                <p className="text-[10px] text-[#C8E6D0]">Lahan Aktif</p>
+                <p className="text-[12.5px] font-semibold text-white">
+                  {lands.length} Blok
+                </p>
               </div>
               <div className="rounded-[12px] bg-white/14 px-2.5 py-2">
                 <p className="text-[10px] text-[#C8E6D0]">Scan Bulan Ini</p>
                 <p className="text-[12.5px] font-semibold text-white">
-                  12 Foto
+                  {farmer.scanCount} Foto
                 </p>
               </div>
               <div className="rounded-[12px] bg-white/14 px-2.5 py-2">
                 <p className="text-[10px] text-[#C8E6D0]">Aksi Agen AI</p>
                 <p className="text-[12.5px] font-semibold text-white">
-                  14 Selesai
+                  {12 + agentLogs.length} Selesai
                 </p>
               </div>
             </div>
           </section>
 
-          {/* Izin Otonomi Agen AI */}
           <section className="space-y-2.5">
             <h2 className="text-[14px] font-semibold text-[#162619]">
               Izin Otonomi Agen AI
@@ -141,12 +142,11 @@ export default function ProfilPage() {
           </section>
         </div>
 
-        {/* Right Column: Aksi Agen Terbaru + Quick Account Links */}
         <div className="space-y-5 lg:col-span-5">
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="text-[14px] font-semibold text-[#162619]">
-                Aksi Agen Terbaru
+                Aksi Agen Terbaru ({agentLogs.length})
               </h2>
               <Link
                 href="/notifikasi"
@@ -157,43 +157,32 @@ export default function ProfilPage() {
             </div>
 
             <div className="space-y-2.5">
-              <div className="flex items-center gap-2.5 rounded-[16px] border border-[#E2E8DF] bg-white px-3 py-3">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-[12px] bg-[#E6F4EA] text-[#1E6B38]">
-                  <CalendarCheck2 className="size-[18px]" />
+              {agentLogs.slice(0, 5).map((log, idx) => (
+                <div
+                  key={log.id}
+                  className="flex items-center gap-2.5 rounded-[16px] border border-[#E2E8DF] bg-white px-3 py-3"
+                >
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-[12px] bg-[#E6F4EA] text-[#1E6B38]">
+                    {idx % 2 === 0 ? (
+                      <CalendarCheck2 className="size-[18px]" />
+                    ) : (
+                      <Leaf className="size-[18px]" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[12.5px] font-semibold text-[#162619]">
+                      {log.title}
+                    </p>
+                    <p className="text-[11px] text-[#546658]">{log.time}</p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-[#E6F4EA] px-2 py-1 text-[10px] font-semibold text-[#1E6B38]">
+                    {log.status}
+                  </span>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[12.5px] font-semibold text-[#162619]">
-                    Jadwal Semprot Blok B Dimajukan
-                  </p>
-                  <p className="text-[11px] text-[#546658]">
-                    Hari ini, 07:10 WIB
-                  </p>
-                </div>
-                <span className="shrink-0 rounded-full bg-[#E6F4EA] px-2 py-1 text-[10px] font-semibold text-[#1E6B38]">
-                  Selesai
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2.5 rounded-[16px] border border-[#E2E8DF] bg-white px-3 py-3">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-[12px] bg-[#E6F4EA] text-[#1E6B38]">
-                  <Leaf className="size-[18px]" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[12.5px] font-semibold text-[#162619]">
-                    Rekomendasi Dosis Pupuk NPK
-                  </p>
-                  <p className="text-[11px] text-[#546658]">
-                    Kemarin, 16:20 WIB
-                  </p>
-                </div>
-                <span className="shrink-0 rounded-full bg-[#E6F4EA] px-2 py-1 text-[10px] font-semibold text-[#1E6B38]">
-                  Disetujui
-                </span>
-              </div>
+              ))}
             </div>
           </section>
 
-          {/* Quick Links */}
           <div className="grid grid-cols-2 gap-2.5">
             <Link
               href="/bantuan"

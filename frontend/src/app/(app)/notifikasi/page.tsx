@@ -11,94 +11,18 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
+import { NotifItem, useGoTani } from "@/context/GoTaniContext";
 
 type FilterType = "semua" | "peringatan" | "agen";
 
-interface NotifItem {
-  id: string;
-  group: "Hari Ini" | "Kemarin";
-  category: "peringatan" | "agen";
-  title: string;
-  desc: string;
-  time: string;
-  unread: boolean;
-  ctaLabel?: string;
-  ctaHref?: string;
-  iconBg: string;
-  iconColor: string;
-  iconType: "rain" | "alert" | "leaf" | "water";
-}
-
-const INITIAL_NOTIFS: NotifItem[] = [
-  {
-    id: "n1",
-    group: "Hari Ini",
-    category: "peringatan",
-    title: "Peringatan Hujan Besok Siang",
-    desc: "BMKG memprediksi hujan 80% besok pukul 13:00 WIB. Agen AI menyarankan semprot maju pagi ini.",
-    time: "10 menit lalu",
-    unread: true,
-    ctaLabel: "Lihat Rencana Agen AI",
-    ctaHref: "/asisten",
-    iconBg: "bg-[#FEF3C7]",
-    iconColor: "text-[#D97706]",
-    iconType: "rain",
-  },
-  {
-    id: "n2",
-    group: "Hari Ini",
-    category: "peringatan",
-    title: "Risiko Bercak Daun Blok B",
-    desc: "Hasil scan terakhir mendeteksi infeksi awal Cercospora pada Cabai Rawit Merah.",
-    time: "1 jam lalu",
-    unread: true,
-    ctaLabel: "Buka Hasil Scan",
-    ctaHref: "/scan",
-    iconBg: "bg-[#FEE2E2]",
-    iconColor: "text-[#DC2626]",
-    iconType: "alert",
-  },
-  {
-    id: "n3",
-    group: "Kemarin",
-    category: "agen",
-    title: "Jadwal Pemupukan NPK Diperbarui",
-    desc: "Agen AI GoTani menyesuaikan jadwal susulan Blok A.",
-    time: "Kemarin, 16:20 WIB",
-    unread: false,
-    ctaHref: "/jadwal",
-    iconBg: "bg-[#E6F4EA]",
-    iconColor: "text-[#1E6B38]",
-    iconType: "leaf",
-  },
-  {
-    id: "n4",
-    group: "Kemarin",
-    category: "agen",
-    title: "Prediksi 3 Hari Tanpa Hujan",
-    desc: "Disarankan penyiraman pagi di Blok B agar kelembapan terjaga.",
-    time: "Kemarin, 08:00 WIB",
-    unread: false,
-    ctaHref: "/jadwal",
-    iconBg: "bg-[#E0F2FE]",
-    iconColor: "text-[#0284C7]",
-    iconType: "water",
-  },
-];
-
 export default function NotifikasiPage() {
   const { showToast } = useToast();
+  const { notifications, markNotifRead, markAllNotifsRead } = useGoTani();
   const [filter, setFilter] = useState<FilterType>("semua");
-  const [items, setItems] = useState<NotifItem[]>(INITIAL_NOTIFS);
 
-  const filtered = items.filter((item) =>
+  const filtered = notifications.filter((item) =>
     filter === "semua" ? true : item.category === filter
   );
-
-  const markAllRead = () => {
-    setItems((prev) => prev.map((n) => ({ ...n, unread: false })));
-    showToast("Semua notifikasi ditandai sudah dibaca", "info");
-  };
 
   const renderIcon = (type: NotifItem["iconType"]) => {
     if (type === "rain") return <CloudRain className="size-5" />;
@@ -110,14 +34,17 @@ export default function NotifikasiPage() {
   const groups: ("Hari Ini" | "Kemarin")[] = ["Hari Ini", "Kemarin"];
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="animate-fade-up mx-auto max-w-3xl space-y-4">
       <PageHeader
         title="Notifikasi"
         backHref="/beranda"
         rightSlot={
           <button
             type="button"
-            onClick={markAllRead}
+            onClick={() => {
+              markAllNotifsRead();
+              showToast("Semua notifikasi ditandai sudah dibaca", "info");
+            }}
             className="text-[11.5px] font-semibold text-[#1E6B38] hover:underline"
           >
             Tandai Dibaca
@@ -125,10 +52,9 @@ export default function NotifikasiPage() {
         }
       />
 
-      {/* Filter Chips */}
       <div className="flex flex-wrap gap-2">
         {[
-          { key: "semua" as const, label: `Semua (${items.length})` },
+          { key: "semua" as const, label: `Semua (${notifications.length})` },
           { key: "peringatan" as const, label: "Peringatan" },
           { key: "agen" as const, label: "Agen AI" },
         ].map((chip) => {
@@ -138,7 +64,7 @@ export default function NotifikasiPage() {
               key={chip.key}
               type="button"
               onClick={() => setFilter(chip.key)}
-              className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-colors ${
+              className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-all active:scale-95 ${
                 active
                   ? "bg-[#1E6B38] text-white"
                   : "border border-[#E2E8DF] bg-white text-[#546658] hover:border-[#C8E6D0]"
@@ -150,7 +76,6 @@ export default function NotifikasiPage() {
         })}
       </div>
 
-      {/* Grouped Notifications */}
       {groups.map((group) => {
         const groupItems = filtered.filter((i) => i.group === group);
         if (groupItems.length === 0) return null;
@@ -162,6 +87,7 @@ export default function NotifikasiPage() {
               {groupItems.map((item) => {
                 const content = (
                   <div
+                    onClick={() => markNotifRead(item.id)}
                     className={`flex flex-col gap-2.5 rounded-[18px] border bg-white p-3.5 transition-all hover:border-[#1E6B38]/40 ${
                       item.unread
                         ? "border-[#C8E6D0] shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)]"
