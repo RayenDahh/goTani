@@ -5,27 +5,38 @@ import { useRouter } from "next/navigation";
 import { Calendar, MapPin } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
+import { useGoTani } from "@/context/GoTaniContext";
 
 const COMMODITIES = ["Padi", "Cabai", "Ubi Jalar", "Bawang"];
 
 export default function TambahLahanPage() {
   const router = useRouter();
   const { showToast } = useToast();
+  const { addLand } = useGoTani();
+
   const [name, setName] = useState("Blok C - Ubi Jalar");
   const [commodity, setCommodity] = useState("Ubi Jalar");
-  const [area, setArea] = useState("0.5 Hektar");
+  const [area, setArea] = useState("0.5 Ha");
   const [location, setLocation] = useState("Cigugur, Kab. Kuningan");
   const [startDate, setStartDate] = useState("12 Desember 2026");
   const [aiMonitoring, setAiMonitoring] = useState(true);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    showToast(`Lahan "${name}" berhasil disimpan!`);
+    addLand({
+      name: name.trim() || `Blok Baru - ${commodity}`,
+      commodity,
+      variety: commodity === "Padi" ? "Inpari 32" : commodity,
+      area,
+      location,
+      aiMonitoring,
+    });
+    showToast(`Lahan "${name}" berhasil ditambahkan & dipantau Agen AI!`);
     router.push("/lahan");
   };
 
   return (
-    <div className="mx-auto max-w-xl">
+    <div className="animate-fade-up mx-auto max-w-xl">
       <PageHeader title="Tambah Lahan Baru" backHref="/lahan" />
 
       <form
@@ -42,6 +53,7 @@ export default function TambahLahanPage() {
           <input
             id="field-name"
             type="text"
+            required
             value={name}
             onChange={(e) => setName(e.target.value)}
             className="w-full rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 text-[13px] font-medium text-[#162619] outline-none focus:border-[#1E6B38] focus:bg-white"
@@ -60,7 +72,7 @@ export default function TambahLahanPage() {
                   key={item}
                   type="button"
                   onClick={() => setCommodity(item)}
-                  className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-colors ${
+                  className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-all active:scale-95 ${
                     active
                       ? "bg-[#1E6B38] text-white"
                       : "border border-[#E2E8DF] bg-[#F6F8F4] text-[#546658] hover:border-[#C8E6D0]"
@@ -83,6 +95,7 @@ export default function TambahLahanPage() {
           <input
             id="field-area"
             type="text"
+            required
             value={area}
             onChange={(e) => setArea(e.target.value)}
             className="w-full rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 text-[13px] font-medium text-[#162619] outline-none focus:border-[#1E6B38] focus:bg-white"
@@ -155,7 +168,7 @@ export default function TambahLahanPage() {
 
         <button
           type="submit"
-          className="w-full rounded-[16px] bg-[#1E6B38] py-3.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#143D22]"
+          className="w-full rounded-[16px] bg-[#1E6B38] py-3.5 text-[13px] font-semibold text-white transition-all hover:bg-[#143D22] active:scale-[0.98]"
         >
           Simpan Lahan Baru
         </button>

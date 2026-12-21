@@ -2,8 +2,9 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Check, Sparkles } from "lucide-react";
+import { Check, Sparkles, Trash2 } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
+import { AgendaStatus, useGoTani } from "@/context/GoTaniContext";
 
 const DAYS_STRIP = [
   { day: "Sen", num: "09" },
@@ -14,70 +15,48 @@ const DAYS_STRIP = [
   { day: "Sab", num: "14" },
 ];
 
-type AgendaStatus = "Selesai" | "Berjalan" | "Terjadwal";
-
-interface AgendaItem {
-  id: string;
-  time: string;
-  title: string;
-  subtitle: string;
-  status: AgendaStatus;
-  accent: string;
-}
-
-const INITIAL_AGENDA: AgendaItem[] = [
-  {
-    id: "1",
-    time: "07:30",
-    title: "Semprot Fungisida Nabati",
-    subtitle: "Blok B - Cabai Rawit Merah",
-    status: "Selesai",
-    accent: "#2E9E53",
-  },
-  {
-    id: "2",
-    time: "10:00",
-    title: "Penyiraman Pagi (Disarankan)",
-    subtitle: "Blok B, Prediksi AI: 3 hari tanpa hujan",
-    status: "Berjalan",
-    accent: "#0284C7",
-  },
-  {
-    id: "3",
-    time: "15:30",
-    title: "Pemupukan NPK Susulan",
-    subtitle: "Blok A - Padi Ciherang",
-    status: "Terjadwal",
-    accent: "#D97706",
-  },
-];
-
 export default function JadwalPage() {
   const { showToast } = useToast();
+  const {
+    lands,
+    schedules,
+    addSchedule,
+    toggleScheduleStatus,
+    deleteSchedule,
+    recordAiAction,
+  } = useGoTani();
   const [selectedDay, setSelectedDay] = useState("11");
-  const [agenda, setAgenda] = useState<AgendaItem[]>(INITIAL_AGENDA);
+  const [statusFilter, setStatusFilter] = useState<"semua" | "aktif" | "selesai">(
+    "semua"
+  );
   const [recommendationApplied, setRecommendationApplied] = useState(false);
 
-  const toggleStatus = (id: string) => {
-    setAgenda((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const nextStatus: AgendaStatus =
-          item.status === "Selesai" ? "Terjadwal" : "Selesai";
-        showToast(
-          nextStatus === "Selesai"
-            ? `"${item.title}" ditandai selesai!`
-            : `"${item.title}" dikembalikan ke Terjadwal`,
-          "info"
-        );
-        return { ...item, status: nextStatus };
-      })
-    );
-  };
+  const daySchedules = schedules.filter((s) => s.dayNum === selectedDay);
+  const filtered = daySchedules.filter((item) => {
+    if (statusFilter === "aktif") return item.status !== "Selesai";
+    if (statusFilter === "selesai") return item.status === "Selesai";
+    return true;
+  });
 
   const applyAiRecommendation = () => {
+    addSchedule({
+      dayNum: selectedDay,
+      time: "07:30",
+      title: "Semprot Fungisida Blok B (Dimajukan AI)",
+      subtitle: "Diterapkan sebelum hujan besok pukul 13:00 WIB",
+      landName: "Blok B - Cabai",
+      activityType: "Semprot Hama",
+      status: "Terjadwal",
+      accent: "#2E9E53",
+      fromAi: true,
+    });
+    recordAiAction(
+      "Semprot Fungisida Blok B Dimajukan",
+      "Jadwal Diperbarui Agen AI",
+      "Semprot fungisida Blok B dijadwalkan pagi ini pukul 07:30 WIB."
+    );
     setRecommendationApplied(true);
-    showToast("Rekomendasi Agen AI diterapkan ke jadwal pagi ini!");
+    showToast("Rekomendasi Agen AI berhasil ditambahkan ke jadwal!");
   };
 
   const statusBadgeClass = (status: AgendaStatus) => {
@@ -87,7 +66,7 @@ export default function JadwalPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="animate-fade-up space-y-5">
       {/* Header */}
       <header className="flex items-center justify-between gap-3">
         <div>
@@ -95,27 +74,28 @@ export default function JadwalPage() {
             Jadwal Perawatan
           </h1>
           <p className="text-[11px] text-[#546658] lg:text-[12px]">
-            Desember 2026, 2 Lahan Aktif
+            Desember 2026 • {lands.length} Lahan Aktif
           </p>
         </div>
         <Link
           href="/jadwal/tambah"
-          className="rounded-full bg-[#1E6B38] px-3.5 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-[#143D22]"
+          className="rounded-full bg-[#1E6B38] px-3.5 py-2 text-[12px] font-semibold text-white transition-all hover:bg-[#143D22] active:scale-95"
         >
           + Tambah
         </Link>
       </header>
 
-      {/* Date Strip */}
+      {/* Date Strip with live task count dots */}
       <div className="grid grid-cols-6 gap-2 sm:gap-3">
         {DAYS_STRIP.map((item) => {
           const active = selectedDay === item.num;
+          const count = schedules.filter((s) => s.dayNum === item.num).length;
           return (
             <button
               key={item.num}
               type="button"
               onClick={() => setSelectedDay(item.num)}
-              className={`flex flex-col items-center gap-1 rounded-[16px] border py-2.5 transition-all ${
+              className={`flex flex-col items-center gap-1 rounded-[16px] border py-2.5 transition-all active:scale-95 ${
                 active
                   ? "border-[#1E6B38] bg-[#1E6B38] text-white shadow-[0px_4px_14px_0px_rgba(30,107,56,0.22)]"
                   : "border-[#E2E8DF] bg-white text-[#162619] hover:border-[#C8E6D0]"
@@ -129,12 +109,21 @@ export default function JadwalPage() {
                 {item.day}
               </span>
               <span className="text-[14px] font-bold">{item.num}</span>
+              <span
+                className={`size-1.5 rounded-full ${
+                  count > 0
+                    ? active
+                      ? "bg-[#6EE79A]"
+                      : "bg-[#2E9E53]"
+                    : "bg-transparent"
+                }`}
+              />
             </button>
           );
         })}
       </div>
 
-      {/* Main Content Grid (Responsive 2-col on Desktop) */}
+      {/* Main Content Grid */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* AI Advisor Card */}
         <section className="h-fit space-y-2.5 rounded-[20px] border border-[#C8E6D0] bg-[#E6F4EA] p-4 lg:col-span-5 lg:p-5">
@@ -154,7 +143,7 @@ export default function JadwalPage() {
               type="button"
               onClick={applyAiRecommendation}
               disabled={recommendationApplied}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[11px] font-semibold text-white transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[11px] font-semibold text-white transition-all active:scale-95 ${
                 recommendationApplied
                   ? "bg-[#2E9E53]"
                   : "bg-[#1E6B38] hover:bg-[#143D22]"
@@ -178,59 +167,110 @@ export default function JadwalPage() {
 
         {/* Timeline List */}
         <section className="space-y-3 lg:col-span-7">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[15px] font-semibold text-[#162619]">
-              Agenda Hari Ini
+              Agenda Tanggal {selectedDay} Des ({filtered.length})
             </h2>
-            <span className="text-[12px] font-medium text-[#546658]">
-              {agenda.length} Aktivitas
-            </span>
+            <div className="flex gap-1.5">
+              {[
+                { key: "semua" as const, label: "Semua" },
+                { key: "aktif" as const, label: "Belum" },
+                { key: "selesai" as const, label: "Selesai" },
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setStatusFilter(f.key)}
+                  className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold transition-colors ${
+                    statusFilter === f.key
+                      ? "bg-[#1E6B38] text-white"
+                      : "border border-[#E2E8DF] bg-white text-[#546658]"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="space-y-2.5">
-            {agenda.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => toggleStatus(item.id)}
-                className="flex w-full items-center gap-3 rounded-[16px] border border-[#E2E8DF] bg-white py-3 pl-3 pr-3.5 text-left transition-all hover:border-[#C8E6D0]"
-              >
-                <span
-                  className="h-[42px] w-1 shrink-0 rounded-full"
-                  style={{ backgroundColor: item.accent }}
-                />
-                <div className="flex shrink-0 flex-col items-start">
-                  <span className="text-[13px] font-bold text-[#162619]">
-                    {item.time}
-                  </span>
-                  <span className="text-[9px] font-medium text-[#859689]">
-                    WIB
-                  </span>
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p
-                    className={`truncate text-[13px] font-semibold ${
-                      item.status === "Selesai"
-                        ? "text-[#546658] line-through"
-                        : "text-[#162619]"
-                    }`}
-                  >
-                    {item.title}
-                  </p>
-                  <p className="truncate text-[11px] text-[#546658]">
-                    {item.subtitle}
-                  </p>
-                </div>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${statusBadgeClass(
-                    item.status
-                  )}`}
+          {filtered.length === 0 ? (
+            <div className="rounded-[18px] border border-dashed border-[#C8E6D0] bg-white p-6 text-center">
+              <p className="text-[13px] font-semibold text-[#162619]">
+                Belum ada agenda pada filter ini
+              </p>
+              <p className="mt-1 text-[11.5px] text-[#546658]">
+                Tambahkan jadwal baru atau pilih tanggal lain di atas.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filtered.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-2 rounded-[16px] border border-[#E2E8DF] bg-white py-3 pl-3 pr-2.5 transition-all hover:border-[#C8E6D0]"
                 >
-                  {item.status}
-                </span>
-              </button>
-            ))}
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = toggleScheduleStatus(item.id);
+                      showToast(
+                        next === "Selesai"
+                          ? `"${item.title}" ditandai selesai!`
+                          : `"${item.title}" dikembalikan ke Terjadwal`,
+                        next === "Selesai" ? "success" : "info"
+                      );
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  >
+                    <span
+                      className="h-[42px] w-1 shrink-0 rounded-full"
+                      style={{ backgroundColor: item.accent }}
+                    />
+                    <div className="flex shrink-0 flex-col items-start">
+                      <span className="text-[13px] font-bold text-[#162619]">
+                        {item.time}
+                      </span>
+                      <span className="text-[9px] font-medium text-[#859689]">
+                        WIB
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`truncate text-[13px] font-semibold ${
+                          item.status === "Selesai"
+                            ? "text-[#546658] line-through"
+                            : "text-[#162619]"
+                        }`}
+                      >
+                        {item.title}
+                      </p>
+                      <p className="truncate text-[11px] text-[#546658]">
+                        {item.subtitle}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${statusBadgeClass(
+                        item.status
+                      )}`}
+                    >
+                      {item.status}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Hapus jadwal"
+                    onClick={() => {
+                      deleteSchedule(item.id);
+                      showToast(`Jadwal "${item.title}" dihapus`, "info");
+                    }}
+                    className="rounded-lg p-1.5 text-[#859689] transition-colors hover:bg-[#FEE2E2] hover:text-[#DC2626]"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       </div>
     </div>

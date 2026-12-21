@@ -1,187 +1,547 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Paperclip, Send, Sparkles } from "lucide-react";
+import { Check, Loader2, Paperclip, Send, Sparkles } from "lucide-react";
+import { isUuid, sendAsistenChat } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
+import { useGoTani } from "@/context/GoTaniContext";
 
-interface ExtraMessage {
-  id: number;
-  sender: "user" | "ai";
-  text: string;
+interface ToolStep {
+  title: string;
+  desc: string;
+  done: boolean;
+}
+
+interface ProposedAction {
+  scheduleTitle: string;
+  landName: string;
+  lahanId?: string;
+  tanggal?: string;
+  prioritas?: "rendah" | "sedang" | "tinggi";
+  jenisAktivitas?: string;
+  time: string;
+  dayNum: string;
+  items: string[];
+  approved: boolean;
+}
+
+interface ChatTurn {
+  id: string;
+  userText: string;
+  duration: string;
+  thinking: boolean;
+  steps: ToolStep[];
+  replyText?: string;
+  action?: ProposedAction;
+}
+
+const INITIAL_TURNS: ChatTurn[] = [
+  {
+    id: "turn-init",
+    userText:
+      "Daun cabai Blok B mulai kuning, besok juga katanya hujan. Saya harus gimana?",
+    duration: "1.8 dtk",
+    thinking: false,
+    steps: [
+      {
+        title: "Cek Prakiraan Cuaca Lokal",
+        desc: "Hujan ringan 80% besok pukul 13:00 WIB",
+        done: true,
+      },
+      {
+        title: "Analisis Riwayat Blok B",
+        desc: "Gejala awal Bercak Daun (Cercospora)",
+        done: true,
+      },
+      {
+        title: "Susun Rencana & Jadwal Ulang",
+        desc: "Majukan semprot fungisida ke pagi ini",
+        done: true,
+      },
+    ],
+    action: {
+      scheduleTitle: "Semprot Fungisida Nabati (Blok B)",
+      landName: "Blok B - Cabai",
+      time: "07:30",
+      dayNum: "11",
+      items: [
+        "Jadwalkan semprot fungisida nabati hari ini pukul 07:30 WIB",
+        "Tunda penyiraman besok otomatis saat hujan siang",
+      ],
+      approved: false,
+    },
+  },
+];
+
+const QUICK_PROMPTS = [
+  "Besok boleh pupuk NPK di Blok A tidak?",
+  "Buatkan jadwal cek hama Blok B besok pagi",
+  "Rekomendasi perawatan padi saat musim hujan",
+];
+
+function buildAiPlan(prompt: string): {
+  steps: ToolStep[];
+  replyText: string;
+  action: ProposedAction;
+} {
+  const lower = prompt.toLowerCase();
+  if (lower.includes("pupuk")) {
+    return {
+      steps: [
+        {
+          title: "Cek Prakiraan Cuaca BMKG",
+          desc: "Besok siang berpotensi hujan ringan 80% di Kuningan",
+          done: false,
+        },
+        {
+          title: "Ambil Data Fase Tanam Blok A",
+          desc: "Padi Ciherang H-42 (Vegetatif Maksimum)",
+          done: false,
+        },
+        {
+          title: "Hitung Waktu Pemupukan Optimal",
+          desc: "Disarankan tunda ke lusa pagi agar pupuk tidak tercuci hujan",
+          done: false,
+        },
+      ],
+      replyText:
+        "Besok siang diperkirakan hujan ringan (80%). Sebaiknya pemupukan NPK Susulan Blok A digeser ke Jumat pagi pukul 07:30 WIB agar nutrisi terserap maksimal.",
+      action: {
+        scheduleTitle: "Pemupukan NPK Susulan Blok A (Digeser)",
+        landName: "Blok A - Padi",
+        time: "07:30",
+        dayNum: "13",
+        items: [
+          "Geser Pemupukan NPK Blok A ke Jumat 13 Des pukul 07:30 WIB",
+          "Aktifkan pengingat cuaca 2 jam sebelum pemupukan",
+        ],
+        approved: false,
+      },
+    };
+  }
+
+  if (lower.includes("hama") || lower.includes("blok b")) {
+    return {
+      steps: [
+        {
+          title: "Cek Riwayat Scan Blok B",
+          desc: "Terdeteksi gejala awal Bercak Daun 1 jam lalu",
+          done: false,
+        },
+        {
+          title: "Cek Kelembapan Udara BMKG",
+          desc: "Kelembapan tinggi (82%) memicu penyebaran spora",
+          done: false,
+        },
+        {
+          title: "Susun Jadwal Pemantauan",
+          desc: "Jadwalkan inspeksi ulang daun besok pukul 07:00 WIB",
+          done: false,
+        },
+      ],
+      replyText:
+        "Saya telah memeriksa riwayat Blok B. Karena kelembapan tinggi, sangat disarankan memantau ulang daun cabai besok pagi dan memisahkan daun yang berbercak.",
+      action: {
+        scheduleTitle: "Inspeksi Ulang Gejala Hama Blok B",
+        landName: "Blok B - Cabai",
+        time: "07:00",
+        dayNum: "12",
+        items: [
+          "Tambahkan jadwal inspeksi ulang Blok B besok pukul 07:00 WIB",
+          "Siapkan fitur Scan AI untuk membandingkan perkembangan daun",
+        ],
+        approved: false,
+      },
+    };
+  }
+
+  return {
+    steps: [
+      {
+        title: "Cek Prakiraan Cuaca Lokal",
+        desc: "Curah hujan menengah diprediksi 2 hari ke depan",
+        done: false,
+      },
+      {
+        title: "Cari Pengetahuan PHT (RAG)",
+        desc: "Panduan drainase intermitten & pencegahan kresek padi",
+        done: false,
+      },
+      {
+        title: "Susun Rekomendasi Tindakan",
+        desc: "Pengaturan saluran air & jadwal pemantauan berkala",
+        done: false,
+      },
+    ],
+    replyText:
+      "Saat musim hujan, pastikan saluran pembuangan air sawah lancar agar lahan tidak tergenang terus-menerus dan tunda pemupukan Nitrogen berlebih.",
+    action: {
+      scheduleTitle: "Pengecekan Saluran Drainase Sawah",
+      landName: "Blok A - Padi",
+      time: "08:00",
+      dayNum: "12",
+      items: [
+        "Jadwalkan pengecekan saluran drainase Blok A besok pukul 08:00 WIB",
+        "Kirim peringatan otomatis jika curah hujan melebihi 10 mm",
+      ],
+      approved: false,
+    },
+  };
 }
 
 export default function AsistenPage() {
   const { showToast } = useToast();
-  const [approved, setApproved] = useState(false);
+  const { lands, activeLandId, apiMode, addSchedule, recordAiAction } =
+    useGoTani();
+  const [turns, setTurns] = useState<ChatTurn[]>(INITIAL_TURNS);
   const [input, setInput] = useState("");
-  const [extraMessages, setExtraMessages] = useState<ExtraMessage[]>([]);
+  const [isBusy, setIsBusy] = useState(false);
+  const [percakapanId, setPercakapanId] = useState<string | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  const handleSend = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = input.trim();
-    if (!trimmed) return;
-    setExtraMessages((prev) => [
+  const activeLand = lands.find((l) => l.id === activeLandId) ?? lands[0];
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [turns]);
+
+  const runSimulatedTurn = (id: string, trimmed: string) => {
+    const plan = buildAiPlan(trimmed);
+
+    setTimeout(() => {
+      setTurns((prev) =>
+        prev.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                steps: t.steps.map((s, idx) =>
+                  idx === 0 ? { ...s, done: true } : s
+                ),
+              }
+            : t
+        )
+      );
+    }, 450);
+
+    setTimeout(() => {
+      setTurns((prev) =>
+        prev.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                steps: t.steps.map((s, idx) =>
+                  idx <= 1 ? { ...s, done: true } : s
+                ),
+              }
+            : t
+        )
+      );
+    }, 950);
+
+    setTimeout(() => {
+      setTurns((prev) =>
+        prev.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                thinking: false,
+                duration: "1.4 dtk",
+                steps: t.steps.map((s) => ({ ...s, done: true })),
+                replyText: plan.replyText,
+                action: plan.action,
+              }
+            : t
+        )
+      );
+      setIsBusy(false);
+    }, 1450);
+  };
+
+  const sendMessage = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || isBusy) return;
+
+    const id = `turn-${Date.now()}`;
+    const fallbackPlan = buildAiPlan(trimmed);
+
+    setInput("");
+    setIsBusy(true);
+
+    setTurns((prev) => [
       ...prev,
-      { id: Date.now(), sender: "user", text: trimmed },
       {
-        id: Date.now() + 1,
-        sender: "ai",
-        text: "Baik! Saya sudah mencatat perintahmu dan akan memeriksa prakiraan cuaca BMKG serta kondisi lahan terkait sebelum menyusun rekomendasi jadwal.",
+        id,
+        userText: trimmed,
+        duration: "...",
+        thinking: true,
+        steps:
+          apiMode === "live" && isUuid(activeLandId)
+            ? [
+                {
+                  title: "Menghubungi Agen AI GoTani",
+                  desc: "Menganalisis pertanyaan, data lahan, dan cuaca BMKG",
+                  done: false,
+                },
+              ]
+            : fallbackPlan.steps,
       },
     ]);
-    setInput("");
+
+    if (apiMode === "live" && isUuid(activeLandId)) {
+      const startedAt = Date.now();
+      try {
+        const res = await sendAsistenChat({
+          lahan_id: activeLandId,
+          percakapan_id: percakapanId,
+          pesan: trimmed,
+        });
+
+        setPercakapanId(res.percakapan_id);
+        const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+        const firstSchedule = res.balasan.aksi_disarankan?.find(
+          (a) => a.tipe === "buat_jadwal"
+        );
+
+        const proposedAction: ProposedAction | undefined = firstSchedule
+          ? {
+              scheduleTitle: firstSchedule.data.aktivitas,
+              landName: activeLand?.name ?? "Lahan Aktif",
+              lahanId: activeLand?.id,
+              tanggal: firstSchedule.data.tanggal,
+              prioritas: firstSchedule.data.prioritas,
+              jenisAktivitas: firstSchedule.data.jenis_aktivitas,
+              time: "07:30",
+              dayNum: firstSchedule.data.tanggal.slice(8, 10),
+              items: [
+                `${firstSchedule.data.aktivitas} (${firstSchedule.data.tanggal})`,
+                `Prioritas: ${firstSchedule.data.prioritas}`,
+              ],
+              approved: false,
+            }
+          : undefined;
+
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === id
+              ? {
+                  ...t,
+                  thinking: false,
+                  duration: `${elapsed} dtk`,
+                  steps: [
+                    {
+                      title: "Agen AI GoTani Selesai Menganalisis",
+                      desc: res.disclaimer,
+                      done: true,
+                    },
+                  ],
+                  replyText: res.balasan.teks,
+                  action: proposedAction,
+                }
+              : t
+          )
+        );
+        setIsBusy(false);
+        return;
+      } catch {
+        // Fallback otomatis ke simulasi jika endpoint /api/v1/asisten/chat belum aktif
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === id ? { ...t, steps: fallbackPlan.steps } : t
+          )
+        );
+      }
+    }
+
+    runSimulatedTurn(id, trimmed);
+  };
+
+  const handleApproveAction = (turnId: string, action: ProposedAction) => {
+    addSchedule({
+      lahanId: action.lahanId ?? activeLand?.id,
+      tanggal: action.tanggal,
+      dayNum: action.dayNum,
+      time: action.time,
+      title: action.scheduleTitle,
+      subtitle: `${action.landName} (Disetujui dari Agen AI)`,
+      landName: action.landName,
+      activityType: action.jenisAktivitas || "Rekomendasi AI",
+      status: "Terjadwal",
+      accent: "#2E9E53",
+      fromAi: true,
+      prioritas: action.prioritas ?? "sedang",
+      sumber: "asisten_ai",
+    });
+    recordAiAction(
+      action.scheduleTitle,
+      "Rencana Agen AI Disetujui",
+      `${action.scheduleTitle} telah ditambahkan ke jadwal.`
+    );
+    setTurns((prev) =>
+      prev.map((t) =>
+        t.id === turnId && t.action
+          ? { ...t, action: { ...t.action, approved: true } }
+          : t
+      )
+    );
+    showToast("Disetujui! Jadwal baru otomatis masuk ke halaman Jadwal.");
   };
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-4 pb-16 lg:pb-6">
+    <div className="animate-fade-up mx-auto flex max-w-3xl flex-col gap-4 pb-20 lg:pb-6">
       <PageHeader
         title="Agen AI GoTani"
-        subtitle="Agen Otonom Aktif"
+        subtitle="Agen Otonom Aktif • Human-in-the-Loop"
         backHref="/beranda"
         rightSlot={
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6F4EA] px-2.5 py-1.5 text-[11px] font-semibold text-[#1E6B38]">
-            <span className="size-2 rounded-full bg-[#2E9E53]" />
+            <span className="size-2 animate-pulse rounded-full bg-[#2E9E53]" />
             Aktif
           </span>
         }
       />
 
-      {/* Chat Thread */}
-      <div className="space-y-3.5">
-        {/* User Message */}
-        <div className="flex justify-end">
-          <div className="max-w-[85%] rounded-[18px] rounded-br-[4px] bg-[#1E6B38] px-3.5 py-3 text-[12.5px] leading-[18px] text-white sm:max-w-md">
-            Daun cabai Blok B mulai kuning, besok juga katanya hujan. Saya harus
-            gimana?
-          </div>
-        </div>
-
-        {/* Agentic Reasoning Card */}
-        <section className="space-y-2.5 rounded-[20px] border border-[#C8E6D0] bg-white p-3.5 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] sm:p-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Sparkles className="size-4 text-[#1E6B38]" />
-              <span className="text-[12px] font-semibold text-[#143D22]">
-                Agen GoTani menjalankan 3 langkah
-              </span>
-            </div>
-            <span className="rounded-full bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
-              1.8 dtk
-            </span>
-          </div>
-
-          <div className="space-y-2">
-            {[
-              {
-                title: "Cek Prakiraan Cuaca Lokal",
-                desc: "Hujan ringan 80% besok pukul 13:00 WIB",
-              },
-              {
-                title: "Analisis Riwayat Blok B",
-                desc: "Gejala awal Bercak Daun (Cercospora)",
-              },
-              {
-                title: "Susun Rencana & Jadwal Ulang",
-                desc: "Majukan semprot fungisida ke pagi ini",
-              },
-            ].map((step) => (
-              <div
-                key={step.title}
-                className="flex items-center gap-2.5 rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-2.5 py-2"
-              >
-                <span className="flex size-[22px] shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-white">
-                  <Check className="size-3" strokeWidth={3} />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-[12px] font-semibold text-[#162619]">
-                    {step.title}
-                  </p>
-                  <p className="text-[11px] text-[#546658]">{step.desc}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Action Approval Card (Human-in-the-Loop) */}
-        <section className="space-y-2.5 rounded-[20px] border border-[#C8E6D0] bg-[#E6F4EA] p-3.5 sm:p-4">
-          <h2 className="text-[13px] font-bold text-[#143D22]">
-            Rencana Aksi Siap Dijalankan
-          </h2>
-
-          <div className="space-y-2">
-            <div className="flex items-start gap-2">
-              <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-[10px] font-bold text-white">
-                1
-              </span>
-              <p className="text-[11.5px] leading-4 text-[#24472E]">
-                Jadwalkan semprot fungisida mimba (5 ml/L) hari ini 07:30 WIB
-              </p>
-            </div>
-            <div className="flex items-start gap-2">
-              <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-[10px] font-bold text-white">
-                2
-              </span>
-              <p className="text-[11.5px] leading-4 text-[#24472E]">
-                Tunda penyiraman besok otomatis saat hujan siang
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setApproved(true);
-                showToast("Rencana aksi disetujui & ditambahkan ke Jadwal!");
-              }}
-              disabled={approved}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-[14px] px-3.5 py-2.5 text-[12px] font-semibold text-white transition-colors ${
-                approved
-                  ? "bg-[#2E9E53]"
-                  : "bg-[#1E6B38] hover:bg-[#143D22]"
-              }`}
-            >
-              {approved && <Check className="size-3.5" />}
-              <span>
-                {approved ? "Disetujui & Dijadwalkan" : "Setujui & Jalankan"}
-              </span>
-            </button>
-            <Link
-              href="/jadwal/tambah"
-              className="rounded-[14px] border border-[#C8E6D0] bg-white px-4 py-2.5 text-[12px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#F6F8F4]"
-            >
-              Ubah
-            </Link>
-          </div>
-        </section>
-
-        {/* Additional Local Conversation Messages */}
-        {extraMessages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`flex ${
-              msg.sender === "user" ? "justify-end" : "justify-start"
-            }`}
+      {/* Quick Prompt Chips */}
+      <div className="flex flex-wrap gap-2">
+        {QUICK_PROMPTS.map((q) => (
+          <button
+            key={q}
+            type="button"
+            disabled={isBusy}
+            onClick={() => sendMessage(q)}
+            className="rounded-full border border-[#C8E6D0] bg-white px-3 py-1.5 text-[11.5px] font-medium text-[#1E6B38] shadow-xs transition-all hover:bg-[#E6F4EA] active:scale-95 disabled:opacity-50"
           >
-            <div
-              className={`max-w-[85%] rounded-[18px] px-3.5 py-2.5 text-[12.5px] leading-[18px] sm:max-w-md ${
-                msg.sender === "user"
-                  ? "rounded-br-[4px] bg-[#1E6B38] text-white"
-                  : "rounded-bl-[4px] border border-[#E2E8DF] bg-white text-[#162619]"
-              }`}
-            >
-              {msg.text}
+            ✨ {q}
+          </button>
+        ))}
+      </div>
+
+      {/* Chat Turns */}
+      <div className="space-y-5">
+        {turns.map((turn) => (
+          <div key={turn.id} className="animate-fade-up space-y-3">
+            {/* User Message */}
+            <div className="flex justify-end">
+              <div className="max-w-[85%] rounded-[18px] rounded-br-[4px] bg-[#1E6B38] px-3.5 py-3 text-[12.5px] leading-[18px] text-white sm:max-w-md">
+                {turn.userText}
+              </div>
             </div>
+
+            {/* Agentic Reasoning Card */}
+            <section className="space-y-2.5 rounded-[20px] border border-[#C8E6D0] bg-white p-3.5 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] sm:p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="size-4 text-[#1E6B38]" />
+                  <span className="text-[12px] font-semibold text-[#143D22]">
+                    {turn.thinking
+                      ? "Agen GoTani sedang menjalankan 3 langkah..."
+                      : "Agen GoTani menjalankan 3 langkah"}
+                  </span>
+                </div>
+                <span className="rounded-full bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
+                  {turn.duration}
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {turn.steps.map((step) => (
+                  <div
+                    key={step.title}
+                    className={`flex items-center gap-2.5 rounded-[12px] border px-2.5 py-2 transition-colors ${
+                      step.done
+                        ? "border-[#E2E8DF] bg-[#F6F8F4]"
+                        : "border-[#C8E6D0] bg-[#E6F4EA]/40"
+                    }`}
+                  >
+                    <span
+                      className={`flex size-[22px] shrink-0 items-center justify-center rounded-full ${
+                        step.done
+                          ? "bg-[#1E6B38] text-white"
+                          : "bg-[#E6F4EA] text-[#1E6B38]"
+                      }`}
+                    >
+                      {step.done ? (
+                        <Check className="size-3" strokeWidth={3} />
+                      ) : (
+                        <Loader2 className="size-3 animate-spin" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[12px] font-semibold text-[#162619]">
+                        {step.title}
+                      </p>
+                      <p className="text-[11px] text-[#546658]">{step.desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {turn.replyText && (
+                <p className="pt-1 text-[12px] leading-[18px] text-[#162619]">
+                  {turn.replyText}
+                </p>
+              )}
+            </section>
+
+            {/* Action Approval Card (Human-in-the-Loop) */}
+            {turn.action && (
+              <section className="animate-fade-up space-y-2.5 rounded-[20px] border border-[#C8E6D0] bg-[#E6F4EA] p-3.5 sm:p-4">
+                <h2 className="text-[13px] font-bold text-[#143D22]">
+                  Rencana Aksi Siap Dijalankan
+                </h2>
+
+                <div className="space-y-2">
+                  {turn.action.items.map((itemText, idx) => (
+                    <div key={itemText} className="flex items-start gap-2">
+                      <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-[10px] font-bold text-white">
+                        {idx + 1}
+                      </span>
+                      <p className="text-[11.5px] leading-4 text-[#24472E]">
+                        {itemText}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleApproveAction(turn.id, turn.action!)}
+                    disabled={turn.action.approved}
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-[14px] px-3.5 py-2.5 text-[12px] font-semibold text-white transition-all active:scale-[0.98] ${
+                      turn.action.approved
+                        ? "bg-[#2E9E53]"
+                        : "bg-[#1E6B38] hover:bg-[#143D22]"
+                    }`}
+                  >
+                    {turn.action.approved && <Check className="size-3.5" />}
+                    <span>
+                      {turn.action.approved
+                        ? "Disetujui & Masuk Jadwal"
+                        : "Setujui & Jalankan"}
+                    </span>
+                  </button>
+                  <Link
+                    href="/jadwal/tambah"
+                    className="rounded-[14px] border border-[#C8E6D0] bg-white px-4 py-2.5 text-[12px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#F6F8F4]"
+                  >
+                    Ubah
+                  </Link>
+                </div>
+              </section>
+            )}
           </div>
         ))}
+        <div ref={bottomRef} />
       </div>
 
       {/* Floating Chat Input Bar */}
       <form
-        onSubmit={handleSend}
+        onSubmit={(e) => {
+          e.preventDefault();
+          sendMessage(input);
+        }}
         className="sticky bottom-24 z-20 mt-2 flex h-14 items-center gap-2.5 rounded-[28px] border border-[#E2E8DF] bg-white py-2 pl-3.5 pr-2 shadow-[0px_8px_24px_0px_rgba(20,61,33,0.14)] lg:bottom-6"
       >
         <Link
@@ -195,15 +555,21 @@ export default function AsistenPage() {
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
+          disabled={isBusy}
           placeholder="Beri perintah ke Agen AI..."
-          className="flex-1 bg-transparent text-[12.5px] text-[#162619] outline-none placeholder:text-[#859689]"
+          className="flex-1 bg-transparent text-[12.5px] text-[#162619] outline-none placeholder:text-[#859689] disabled:opacity-60"
         />
         <button
           type="submit"
+          disabled={isBusy || !input.trim()}
           aria-label="Kirim pesan"
-          className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-white transition-colors hover:bg-[#143D22]"
+          className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-white transition-all hover:bg-[#143D22] active:scale-95 disabled:opacity-50"
         >
-          <Send className="size-4" />
+          {isBusy ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <Send className="size-4" />
+          )}
         </button>
       </form>
     </div>

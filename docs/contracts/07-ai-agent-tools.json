@@ -16,7 +16,23 @@
       "perilaku": "Agen langsung mengembalikan contoh respons di file ini tanpa memanggil Gemini. Dipakai Backend dan Frontend untuk integrasi sebelum agen asli selesai.",
       "wajib": "Bentuk respons mock harus identik dengan respons asli."
     },
-    "auth_internal": "Endpoint /internal/* hanya untuk agen. Wajib header X-Internal-Key = nilai INTERNAL_API_KEY di .env. Jangan dibuka ke publik."
+    "auth_internal": "Endpoint /internal/* hanya untuk agen. Wajib header X-Internal-Key = nilai INTERNAL_API_KEY di .env. Jangan dibuka ke publik.",
+    "auth_delegasi_pengguna": {
+      "backend_ke_agent": {
+        "header": "Authorization",
+        "format": "Bearer <access_token_pengguna>"
+      },
+      "agent_ke_backend_internal": {
+        "header": "Authorization",
+        "format": "Bearer <access_token_pengguna>"
+      },
+      "aturan": [
+        "AI Agent wajib meneruskan JWT pengguna dari request awal.",
+        "JWT hanya digunakan untuk autentikasi request internal.",
+        "JWT tidak boleh dimasukkan ke prompt model, argumen tool, log, atau penyimpanan.",
+        "X-Internal-Key tetap wajib digunakan."
+      ]
+    }
   },
   "endpoints_agent": [
     {

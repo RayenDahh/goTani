@@ -6,21 +6,65 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Check, Eye, EyeOff, Lock, MessageCircle } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
 import { useToast } from "@/components/ToastProvider";
+import { getSupabaseBrowserClient } from "@/lib/supabase";
 
 export default function LoginPage() {
   const router = useRouter();
   const { showToast } = useToast();
   const [method, setMethod] = useState<"phone" | "email">("phone");
-  const [phone, setPhone] = useState("812-3456-7890");
-  const [email, setEmail] = useState("asep.petani@gotani.id");
-  const [password, setPassword] = useState("gotani2026");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    showToast("Berhasil masuk sebagai Asep!");
-    router.push("/beranda");
+
+    if (isLoading) return;
+
+    setIsLoading(true);
+
+    try {
+      const supabase = getSupabaseBrowserClient();
+
+      const credentials =
+        method === "email"
+          ? { email: email.trim(), password }
+          : {
+              phone: `+62${phone.replace(/\D/g, "").replace(/^0/, "")}`,
+              password,
+            };
+
+      if (method === "phone" && phone.replace(/\D/g, "").length < 8) {
+        showToast("Nomor HP tidak valid.");
+        return;
+      }
+
+      const { data, error } =
+        await supabase.auth.signInWithPassword(credentials);
+
+      if (error) throw error;
+
+      if (!data.session) {
+        throw new Error("Sesi login tidak berhasil dibuat.");
+      }
+
+      showToast("Berhasil masuk ke GoTani!");
+      router.replace("/beranda");
+      router.refresh();
+    } catch (error) {
+      console.error("Login gagal:", error);
+
+      showToast(
+        error instanceof Error
+          ? error.message
+          : "Gagal masuk. Silakan coba lagi."
+      );
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -201,7 +245,7 @@ export default function LoginPage() {
             type="submit"
             className="w-full rounded-[16px] bg-[#1E6B38] px-4 py-3.5 text-[14px] font-semibold text-white transition-colors hover:bg-[#143D22]"
           >
-            Masuk ke GoTani
+            {isLoading ? "Memproses..." : "Masuk ke GoTani"}
           </button>
         </form>
 
@@ -216,10 +260,7 @@ export default function LoginPage() {
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={() => {
-              showToast("Masuk cepat dengan Google berhasil!");
-              router.push("/beranda");
-            }}
+            onClick={() => showToast("Login Google belum diaktifkan.", "info")}
             className="flex items-center justify-center gap-2 rounded-[14px] border border-[#E2E8DF] bg-white py-3 text-[13px] font-semibold text-[#162619] transition-colors hover:border-[#C8E6D0]"
           >
             <span className="flex size-[18px] items-center justify-center rounded-full bg-[#F6F8F4] text-[11px] font-extrabold text-[#1E6B38]">
@@ -229,10 +270,7 @@ export default function LoginPage() {
           </button>
           <button
             type="button"
-            onClick={() => {
-              showToast("OTP WhatsApp terverifikasi!");
-              router.push("/beranda");
-            }}
+            onClick={() => showToast("Login WhatsApp belum diaktifkan.", "info")}
             className="flex items-center justify-center gap-2 rounded-[14px] border border-[#C8E6D0] bg-[#E6F4EA] py-3 text-[13px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#d7eedc]"
           >
             <MessageCircle className="size-[18px]" />

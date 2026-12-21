@@ -3,16 +3,23 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, RotateCcw, X } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
+import { useGoTani } from "@/context/GoTaniContext";
 
 export default function PengaturanPage() {
   const router = useRouter();
   const { showToast } = useToast();
+  const { farmer, updateFarmer, resetDemo } = useGoTani();
+
   const [rainAlert, setRainAlert] = useState(true);
   const [dataSaver, setDataSaver] = useState(true);
   const [voiceReply, setVoiceReply] = useState(true);
+
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [draftName, setDraftName] = useState(farmer.name);
+  const [draftLoc, setDraftLoc] = useState(farmer.location);
 
   const handleToggle = (
     name: string,
@@ -24,8 +31,18 @@ export default function PengaturanPage() {
     showToast(`${name} ${next ? "aktif" : "nonaktif"}`, "info");
   };
 
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateFarmer({
+      name: draftName.trim() || "Pak Asep",
+      location: draftLoc.trim() || "Kab. Kuningan, Jawa Barat",
+    });
+    setEditModalOpen(false);
+    showToast("Profil petani berhasil diperbarui di seluruh aplikasi!");
+  };
+
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="animate-fade-up mx-auto max-w-2xl space-y-5">
       <PageHeader title="Pengaturan" backHref="/profil" />
 
       {/* Akun & Wilayah */}
@@ -34,40 +51,61 @@ export default function PengaturanPage() {
           Akun &amp; Wilayah
         </h2>
         <div className="divide-y divide-[#F0F4EE] rounded-[20px] border border-[#E2E8DF] bg-white px-4 py-1 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)]">
-          {[
-            {
-              title: "Edit Profil Petani",
-              sub: "Pak Asep, Kab. Kuningan",
-              action: () => showToast("Profil Pak Asep siap diperbarui", "info"),
-            },
-            {
-              title: "Bahasa Aplikasi",
-              sub: "Indonesia & Sunda",
-              action: () =>
-                showToast("Bahasa aktif: Indonesia & Sunda (Kuningan)", "info"),
-            },
-            {
-              title: "Lokasi Cuaca Lokal",
-              sub: "Kab. Kuningan (BMKG)",
-              action: () =>
-                showToast("Lokasi cuaca disinkronkan ke Kab. Kuningan", "info"),
-            },
-          ].map((row) => (
-            <button
-              key={row.title}
-              type="button"
-              onClick={row.action}
-              className="flex w-full items-center justify-between py-3 text-left transition-colors hover:text-[#1E6B38]"
-            >
-              <div>
-                <p className="text-[12.5px] font-semibold text-[#162619]">
-                  {row.title}
-                </p>
-                <p className="text-[11px] text-[#546658]">{row.sub}</p>
-              </div>
-              <ChevronRight className="size-4 text-[#859689]" />
-            </button>
-          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setDraftName(farmer.name);
+              setDraftLoc(farmer.location);
+              setEditModalOpen(true);
+            }}
+            className="flex w-full items-center justify-between py-3 text-left transition-colors hover:text-[#1E6B38]"
+          >
+            <div>
+              <p className="text-[12.5px] font-semibold text-[#162619]">
+                Edit Profil Petani
+              </p>
+              <p className="text-[11px] text-[#546658]">
+                {farmer.name}, {farmer.location}
+              </p>
+            </div>
+            <ChevronRight className="size-4 text-[#859689]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              showToast("Bahasa aktif: Indonesia & Sunda (Kuningan)", "info")
+            }
+            className="flex w-full items-center justify-between py-3 text-left transition-colors hover:text-[#1E6B38]"
+          >
+            <div>
+              <p className="text-[12.5px] font-semibold text-[#162619]">
+                Bahasa Aplikasi
+              </p>
+              <p className="text-[11px] text-[#546658]">
+                Indonesia &amp; Sunda
+              </p>
+            </div>
+            <ChevronRight className="size-4 text-[#859689]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              showToast(`Lokasi cuaca disinkronkan: ${farmer.location}`, "info")
+            }
+            className="flex w-full items-center justify-between py-3 text-left transition-colors hover:text-[#1E6B38]"
+          >
+            <div>
+              <p className="text-[12.5px] font-semibold text-[#162619]">
+                Lokasi Cuaca Lokal
+              </p>
+              <p className="text-[11px] text-[#546658]">
+                {farmer.location} (BMKG)
+              </p>
+            </div>
+            <ChevronRight className="size-4 text-[#859689]" />
+          </button>
         </div>
       </section>
 
@@ -140,6 +178,20 @@ export default function PengaturanPage() {
             </span>
             <ChevronRight className="size-4 text-[#859689]" />
           </Link>
+          <button
+            type="button"
+            onClick={() => {
+              resetDemo();
+              showToast("Data demo dikembalikan ke kondisi awal!", "info");
+            }}
+            className="flex w-full items-center justify-between py-3 text-left transition-colors hover:text-[#1E6B38]"
+          >
+            <span className="flex items-center gap-2 text-[12.5px] font-semibold text-[#162619]">
+              <RotateCcw className="size-4 text-[#1E6B38]" />
+              <span>Reset Data Demo Interaktif</span>
+            </span>
+            <span className="text-[11px] font-medium text-[#546658]">Reset</span>
+          </button>
           <div className="flex items-center justify-between py-3">
             <span className="text-[12.5px] font-semibold text-[#162619]">
               Versi Aplikasi
@@ -162,6 +214,71 @@ export default function PengaturanPage() {
       >
         Keluar Akun
       </button>
+
+      {/* Edit Profile Modal */}
+      {editModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveProfile}
+            className="animate-fade-up w-full max-w-md space-y-4 rounded-[24px] bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-[16px] font-bold text-[#162619]">
+                Edit Profil Petani
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditModalOpen(false)}
+                className="rounded-full p-1 text-[#859689] hover:bg-[#F6F8F4]"
+              >
+                <X className="size-5" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[12px] font-semibold text-[#162619]">
+                Nama Petani
+              </label>
+              <input
+                type="text"
+                required
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                className="w-full rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 text-[13px] font-medium outline-none focus:border-[#1E6B38] focus:bg-white"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[12px] font-semibold text-[#162619]">
+                Lokasi Wilayah
+              </label>
+              <input
+                type="text"
+                required
+                value={draftLoc}
+                onChange={(e) => setDraftLoc(e.target.value)}
+                className="w-full rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 text-[13px] font-medium outline-none focus:border-[#1E6B38] focus:bg-white"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditModalOpen(false)}
+                className="flex-1 rounded-[14px] border border-[#E2E8DF] py-2.5 text-[13px] font-semibold text-[#546658]"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="flex-1 rounded-[14px] bg-[#1E6B38] py-2.5 text-[13px] font-semibold text-white hover:bg-[#143D22]"
+              >
+                Simpan Perubahan
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

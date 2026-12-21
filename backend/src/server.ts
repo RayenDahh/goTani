@@ -1,6 +1,15 @@
 import "dotenv/config";
 import cors from "cors";
 import express from "express";
+import profilRoutes from "./routes/profil.routes.js";
+import lahanRoutes from "./routes/lahan.routes.js";
+import wilayahRoutes from "./routes/wilayah.routes.js";
+import jadwalRoutes from "./routes/jadwal.routes.js";
+import riwayatRoutes from "./routes/riwayat.routes.js";
+import dashboardRoutes from "./routes/dashboard.routes.js";
+import diagnosaRoutes from "./routes/diagnosa.routes.js";
+import internalCuacaRoutes from "./routes/internal-cuaca.routes.js";
+import internalRiwayatRoutes from "./routes/internal-riwayat.routes.js";
 
 const app = express();
 
@@ -61,6 +70,18 @@ app.get("/api/v1/health/supabase", async (_req, res) => {
         });
     }
 });
+
+app.use("/api/v1/profil", profilRoutes);
+app.use("/api/v1/lahan", lahanRoutes);
+app.use("/api/v1/wilayah", wilayahRoutes);
+app.use("/api/v1/jadwal", jadwalRoutes);
+app.use("/api/v1", riwayatRoutes);
+app.use("/api/v1/dashboard", dashboardRoutes);
+app.use("/api/v1/diagnosa", diagnosaRoutes);
+
+// Endpoint internal untuk AI Agent.
+app.use("/internal/v1", internalCuacaRoutes);
+app.use("/internal/v1", internalRiwayatRoutes);
 
 app.use((_req, res) => {
     res.status(404).json({
