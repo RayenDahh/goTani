@@ -7,6 +7,7 @@ import { isUuid, sendAsistenChat } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
+import { getUiText } from "@/lib/i18n";
 
 interface ToolStep {
   title: string;
@@ -193,8 +194,9 @@ function buildAiPlan(prompt: string): {
 
 export default function AsistenPage() {
   const { showToast } = useToast();
-  const { lands, activeLandId, apiMode, addSchedule, recordAiAction } =
+  const { language, lands, activeLandId, apiMode, addSchedule, recordAiAction } =
     useGoTani();
+  const t = getUiText(language).asisten;
   const [turns, setTurns] = useState<ChatTurn[]>(INITIAL_TURNS);
   const [input, setInput] = useState("");
   const [isBusy, setIsBusy] = useState(false);
@@ -391,13 +393,13 @@ export default function AsistenPage() {
   return (
     <div className="animate-fade-up mx-auto flex max-w-3xl flex-col gap-4 pb-20 lg:pb-6">
       <PageHeader
-        title="Agen AI GoTani"
-        subtitle="Agen Otonom Aktif • Human-in-the-Loop"
+        title={t.title}
+        subtitle={t.subtitle}
         backHref="/beranda"
         rightSlot={
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6F4EA] px-2.5 py-1.5 text-[11px] font-semibold text-[#1E6B38]">
             <span className="size-2 animate-pulse rounded-full bg-[#2E9E53]" />
-            Aktif
+            {t.activeBadge}
           </span>
         }
       />

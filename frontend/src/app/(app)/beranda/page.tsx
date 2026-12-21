@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useGoTani } from "@/context/GoTaniContext";
 import { useToast } from "@/components/ToastProvider";
+import { getUiText } from "@/lib/i18n";
 
 const FORECAST_3D = [
   { day: "Besok (Kam)", cond: "Hujan Ringan", temp: "22°–27°C", rain: "80%", icon: "rain" },
@@ -28,6 +29,7 @@ const FORECAST_3D = [
 export default function BerandaPage() {
   const {
     farmer,
+    language,
     lands,
     schedules,
     unreadCount,
@@ -37,6 +39,7 @@ export default function BerandaPage() {
     setActiveLandId,
     toggleScheduleStatus,
   } = useGoTani();
+  const t = getUiText(language).beranda;
   const { showToast } = useToast();
   const [showForecast, setShowForecast] = useState(false);
 
@@ -81,7 +84,7 @@ export default function BerandaPage() {
             <span>{farmer.location}</span>
           </div>
           <h1 className="mt-0.5 text-[20px] font-bold text-[#162619] lg:text-[24px]">
-            Halo, {farmer.shortName}
+            {t.hello}, {farmer.shortName}
           </h1>
         </div>
         <div className="flex items-center gap-2.5">
@@ -90,7 +93,7 @@ export default function BerandaPage() {
             className="hidden items-center gap-2 rounded-full border border-[#C8E6D0] bg-[#E6F4EA] px-3.5 py-2 text-[12px] font-semibold text-[#1E6B38] transition-all hover:bg-[#d7eedc] active:scale-95 sm:inline-flex"
           >
             <Bot className="size-4" />
-            <span>Tanya Agen AI</span>
+            <span>{t.askAi}</span>
           </Link>
           <Link
             href="/notifikasi"
@@ -120,7 +123,7 @@ export default function BerandaPage() {
           <div className="flex items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-[10px] font-semibold tracking-wider text-[#A7E0B8] uppercase">
-                CUACA LAHAN SAAT INI (BMKG){apiMode === "live" && dashboardWeather ? " • LIVE" : ""}
+                {t.weatherTitle}{apiMode === "live" && dashboardWeather ? " • LIVE" : ""}
               </p>
               <div className="flex items-end gap-2">
                 <span className="text-[28px] font-bold leading-none lg:text-[34px]">
@@ -141,21 +144,21 @@ export default function BerandaPage() {
 
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-[12px] bg-white/12 px-2.5 py-2">
-              <p className="text-[10px] text-[#C8E6D0]">Kelembapan</p>
+              <p className="text-[10px] text-[#C8E6D0]">{t.humidity}</p>
               <p className="text-[13px] font-semibold text-white">
                 {weatherHumidity}
               </p>
             </div>
             <div className="rounded-[12px] bg-white/12 px-2.5 py-2">
               <p className="text-[10px] text-[#C8E6D0]">
-                {dashboardWeather ? "Curah Hujan" : "Peluang Hujan"}
+                {dashboardWeather ? t.rainfall : t.rainChance}
               </p>
               <p className="text-[13px] font-semibold text-white">
                 {weatherRain}
               </p>
             </div>
             <div className="rounded-[12px] bg-white/12 px-2.5 py-2">
-              <p className="text-[10px] text-[#C8E6D0]">Sumber</p>
+              <p className="text-[10px] text-[#C8E6D0]">{t.source}</p>
               <p className="text-[13px] font-semibold text-white">
                 {dashboardWeather?.sumber ?? "BMKG"}
               </p>
@@ -169,7 +172,7 @@ export default function BerandaPage() {
               onClick={() => setShowForecast((prev) => !prev)}
               className="flex w-full items-center justify-between text-[11px] font-semibold text-[#D8F3DF] transition-colors hover:text-white"
             >
-              <span>Prakiraan 3 Hari Mendatang</span>
+              <span>{t.forecast3d}</span>
               {showForecast ? (
                 <ChevronUp className="size-4" />
               ) : (

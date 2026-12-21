@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Check, Sparkles, Trash2 } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
 import { AgendaStatus, useGoTani } from "@/context/GoTaniContext";
+import { getUiText } from "@/lib/i18n";
 
 const DAYS_STRIP = [
   { day: "Sen", num: "09" },
@@ -18,6 +19,7 @@ const DAYS_STRIP = [
 export default function JadwalPage() {
   const { showToast } = useToast();
   const {
+    language,
     lands,
     schedules,
     addSchedule,
@@ -25,6 +27,7 @@ export default function JadwalPage() {
     deleteSchedule,
     recordAiAction,
   } = useGoTani();
+  const t = getUiText(language).jadwal;
   const [selectedDay, setSelectedDay] = useState("11");
   const [statusFilter, setStatusFilter] = useState<"semua" | "aktif" | "selesai">(
     "semua"
@@ -71,17 +74,17 @@ export default function JadwalPage() {
       <header className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-[20px] font-bold text-[#162619] lg:text-[24px]">
-            Jadwal Perawatan
+            {t.title}
           </h1>
           <p className="text-[11px] text-[#546658] lg:text-[12px]">
-            Desember 2026 • {lands.length} Lahan Aktif
+            Desember 2026 • {lands.length} {t.activeFields}
           </p>
         </div>
         <Link
           href="/jadwal/tambah"
           className="rounded-full bg-[#1E6B38] px-3.5 py-2 text-[12px] font-semibold text-white transition-all hover:bg-[#143D22] active:scale-95"
         >
-          + Tambah
+          {t.addBtn}
         </Link>
       </header>
 

@@ -5,9 +5,12 @@ import Link from "next/link";
 import { Archive, ChevronRight, Pencil, Search, X } from "lucide-react";
 import { useGoTani, type LandItem } from "@/context/GoTaniContext";
 import { useToast } from "@/components/ToastProvider";
+import { getUiText } from "@/lib/i18n";
 
 export default function LahanPage() {
-  const { lands, setActiveLandId, updateLand, archiveLand } = useGoTani();
+  const { lands, language, setActiveLandId, updateLand, archiveLand } =
+    useGoTani();
+  const t = getUiText(language).lahan;
   const { showToast } = useToast();
   const [query, setQuery] = useState("");
   const [editingLand, setEditingLand] = useState<LandItem | null>(null);
@@ -62,13 +65,13 @@ export default function LahanPage() {
     <div className="animate-fade-up space-y-5">
       <header className="flex items-center justify-between">
         <h1 className="text-[20px] font-bold text-[#162619] lg:text-[24px]">
-          Lahan Saya
+          {t.title}
         </h1>
         <Link
           href="/lahan/tambah"
           className="rounded-full bg-[#1E6B38] px-3.5 py-2 text-[12px] font-semibold text-white transition-all hover:bg-[#143D22] active:scale-95"
         >
-          + Tambah
+          {t.addBtn}
         </Link>
       </header>
 
@@ -82,26 +85,26 @@ export default function LahanPage() {
       >
         <div>
           <h2 className="text-[16px] font-bold text-white lg:text-[18px]">
-            {lands.length} Lahan Aktif
+            {lands.length} {t.activeFields}
           </h2>
           <p className="text-[11px] text-[#C8E6D0] lg:text-[12px]">
-            Agen AI memantau cuaca &amp; fase tanam otomatis
+            {t.subtitle}
           </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 sm:max-w-lg">
           <div className="rounded-[12px] bg-white/14 px-3 py-2">
-            <p className="text-[10px] text-[#C8E6D0]">Rata-rata Sehat</p>
+            <p className="text-[10px] text-[#C8E6D0]">{t.avgHealth}</p>
             <p className="text-[12.5px] font-semibold text-white">
               {avgHealth}% Optimal
             </p>
           </div>
           <div className="rounded-[12px] bg-white/14 px-3 py-2">
-            <p className="text-[10px] text-[#C8E6D0]">Status Perhatian</p>
+            <p className="text-[10px] text-[#C8E6D0]">{t.attention}</p>
             <p className="text-[12.5px] font-semibold text-white">
               {warningCount > 0
-                ? `${warningCount} Blok Perlu Siram`
-                : "Semua Aman"}
+                ? `${warningCount} Blok`
+                : t.allSafe}
             </p>
           </div>
         </div>
@@ -114,7 +117,7 @@ export default function LahanPage() {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Cari nama blok atau komoditas (misal: Padi, Cabai)..."
+          placeholder={t.searchPlaceholder}
           className="w-full bg-transparent text-[13px] text-[#162619] outline-none placeholder:text-[#859689]"
         />
       </div>
@@ -149,12 +152,12 @@ export default function LahanPage() {
                 </div>
 
                 <p className="text-[11.5px] text-[#546658]">
-                  Luas {field.area} • {field.phase}
+                  {t.area} {field.area} • {field.phase}
                 </p>
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[10.5px]">
-                    <span className="text-[#546658]">Indeks Tumbuh</span>
+                    <span className="text-[#546658]">{t.growthIndex}</span>
                     <span className="font-semibold text-[#162619]">
                       {field.growthIndex}%
                     </span>
@@ -178,7 +181,7 @@ export default function LahanPage() {
                     className="inline-flex items-center gap-1 rounded-full border border-[#E2E8DF] bg-[#F6F8F4] px-2.5 py-1 text-[10.5px] font-semibold text-[#546658] transition-colors hover:border-[#1E6B38] hover:text-[#1E6B38]"
                   >
                     <Pencil className="size-3" />
-                    <span>Edit</span>
+                    <span>{t.edit}</span>
                   </button>
                   <button
                     type="button"
@@ -186,7 +189,7 @@ export default function LahanPage() {
                     className="inline-flex items-center gap-1 rounded-full border border-[#FEE2E2] bg-[#FEF2F2] px-2.5 py-1 text-[10.5px] font-semibold text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
                   >
                     <Archive className="size-3" />
-                    <span>Arsipkan</span>
+                    <span>{t.archive}</span>
                   </button>
                 </div>
 
@@ -195,7 +198,7 @@ export default function LahanPage() {
                   onClick={() => setActiveLandId(field.id)}
                   className="inline-flex items-center gap-0.5 font-semibold text-[#1E6B38] hover:underline"
                 >
-                  Lihat Analisis
+                  {t.viewAnalysis}
                   <ChevronRight className="size-3.5" />
                 </Link>
               </div>
@@ -208,10 +211,10 @@ export default function LahanPage() {
           className="flex flex-col items-center justify-center gap-1 rounded-[18px] border-[1.5px] border-dashed border-[#C8E6D0] bg-[#E6F4EA]/70 px-4 py-6 text-center transition-colors hover:bg-[#E6F4EA] md:col-span-2"
         >
           <span className="text-[13px] font-semibold text-[#1E6B38]">
-            + Tambah Blok Lahan Baru
+            {t.addNewCard}
           </span>
           <span className="text-[11px] text-[#546658]">
-            Pantau lahan baru lengkap dengan kode wilayah BMKG
+            {t.addNewSub}
           </span>
         </Link>
       </div>
