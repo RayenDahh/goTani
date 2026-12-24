@@ -9,7 +9,7 @@ const SLIDES = [
   {
     title: "Kelola Lahan & Deteksi Penyakit Lebih Cerdas",
     desc: "Analisis foto daun, prediksi cuaca lokal, dan biarkan Agen AI menyusun jadwal perawatan lahan secara otomatis.",
-    pills: ["Scan AI 96%", "AI Agentic", "Jadwal Pintar"],
+    pills: ["Scan AI Vision", "AI Agentic", "Jadwal Pintar"],
   },
   {
     title: "Pantau Cuaca BMKG & Kondisi Lahan Harian",
@@ -52,10 +52,10 @@ export default function OnboardingPage() {
             <BrandLogo variant="light" size="sm" />
           </div>
           <Link
-            href="/beranda"
+            href="/login"
             className="rounded-full px-3 py-1.5 text-[13px] font-medium text-[#D8F3DF] transition-colors hover:bg-white/10 hover:text-white"
           >
-            Lewati
+            Masuk
           </Link>
         </div>
 
@@ -121,10 +121,10 @@ export default function OnboardingPage() {
             </Link>
 
             <Link
-              href="/beranda"
+              href="/login"
               className="flex w-full items-center justify-center rounded-[16px] border border-[#C8E6D0] bg-[#E6F4EA]/60 px-5 py-3 text-[13px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#E6F4EA]"
             >
-              Masuk Langsung ke Beranda Demo
+              Masuk ke Akun GoTani
             </Link>
 
             <div className="flex items-center justify-center gap-1 pt-1 text-[12px]">
