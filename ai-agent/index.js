@@ -68,6 +68,30 @@ const BASIS_PENGETAHUAN_PHT = {
       sumber: "Standar Budidaya Padi Sehat",
       skor: 0.98
     }
+  ],
+  penggerek_batang: [
+    {
+      judul: "Pengendalian Penggerek Batang Padi (Sundep / Beluk)",
+      isi: "Kumpulkan dan musnahkan kelompok telur berwarna cokelat keemasan di persemaian. Gunakan lampu perangkap (light trap), lakukan tanam serempak, potong jerami dekat tanah setelah panen, dan jaga musuh alami seperti Trichogramma spp.",
+      sumber: "Pedoman PHT Padi Kementan",
+      skor: 0.93
+    }
+  ],
+  keong_mas: [
+    {
+      judul: "Pengendalian Keong Mas (Pomacea canaliculata)",
+      isi: "Pungut keong dan hancurkan kelompok telur merah muda secara rutin. Pasang saringan kawat di saluran air masuk, atur pengairan macak-macak saat tanaman berumur 1-3 minggu, dan pasang ajir bambu untuk memancing telur.",
+      sumber: "Pedoman PHT Padi Kementan",
+      skor: 0.91
+    }
+  ],
+  tidak_dikenali: [
+    {
+      judul: "Panduan Foto Ulang Diagnosis Padi",
+      isi: "Gambar belum dapat dikenali. Ambil foto ulang di tempat terang tanpa bayangan gelap atau silau, dekatkan kamera ke bagian daun/batang yang bergejala agar fokus dan tidak buram.",
+      sumber: "Panduan Penggunaan GoTani",
+      skor: 0.85
+    }
   ]
 };
 
@@ -410,6 +434,7 @@ ATURAN WAJIB:
         }
       ],
       config: {
+        temperature: 0.1,
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
@@ -490,6 +515,7 @@ ATURAN WAJIB:
 // ==========================================
 // 5. ENDPOINT 2: POST /agent/chat (Asisten Tanya Jawab)
 // ==========================================
+
 app.post("/agent/chat", async (req, res) => {
   try {
     const { konteks_lahan = {}, riwayat_percakapan = [], pesan = "", image_url = null } = req.body;
@@ -615,6 +641,7 @@ ATURAN WAJIB:
         }
       ],
       config: {
+        temperature: 0.1,
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
