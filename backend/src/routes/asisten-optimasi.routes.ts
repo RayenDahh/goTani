@@ -5,6 +5,7 @@ import {
     type AuthenticatedRequest
 } from "../middleware/requireAuth.js";
 import { parseAgentActions } from "../lib/agentActions.js";
+import { enforcePesticideGuardrail } from "../lib/pesticideGuardrail.js";
 import { parseToolTrace } from "../lib/toolTrace.js";
 
 const router = Router();
@@ -253,11 +254,23 @@ router.post(
 
         const aksi = parseAgentActions(data.aksi_disarankan) ?? [];
         const jejakTool = parseToolTrace(data.jejak_tool);
+        const guardrail = enforcePesticideGuardrail(data.ringkasan.trim(), bahasa);
+
+        if (guardrail.triggered) {
+            jejakTool.push({
+                tool: "guardrail_pestisida",
+                label: "Guardrail Anti-Dosis Pestisida",
+                status: "fallback",
+                durasi_ms: 1,
+                ringkasan: "Takaran pestisida disensor otomatis demi keamanan petani.",
+                sumber: "Deterministic Safety Guardrail"
+            });
+        }
 
         return res.status(200).json({
             status: "success",
             data: {
-                ringkasan: data.ringkasan.trim(),
+                ringkasan: guardrail.sanitizedText,
                 konflik_terdeteksi: konflik,
                 aksi_disarankan: aksi,
                 jejak_tool: jejakTool,

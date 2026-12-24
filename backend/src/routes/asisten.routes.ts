@@ -6,6 +6,7 @@ import {
 } from "../middleware/requireAuth.js";
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
 import { parseAgentActions } from "../lib/agentActions.js";
+import { enforcePesticideGuardrail } from "../lib/pesticideGuardrail.js";
 import { parseToolTrace } from "../lib/toolTrace.js";
 import { extractOwnedPadiImagePath } from "../lib/ownedPadiImage.js";
 
@@ -562,16 +563,30 @@ router.post(
             );
         }
 
+        const bahasa = profile.bahasa === "en" ? "en" : "id";
+        const guardrail = enforcePesticideGuardrail(balasan.teks.trim(), bahasa);
+
         const normalizedReply = {
-            teks: balasan.teks.trim(),
+            teks: guardrail.sanitizedText,
             tingkat_keyakinan: confidence,
-            rujuk_penyuluh: balasan.rujuk_penyuluh,
+            rujuk_penyuluh: balasan.rujuk_penyuluh || guardrail.triggered,
             aksi_disarankan: actions
         };
 
         const jejakTool = isRecord(agentBody) && isRecord(agentBody.data)
             ? parseToolTrace(agentBody.data.jejak_tool)
             : [];
+
+        if (guardrail.triggered) {
+            jejakTool.push({
+                tool: "guardrail_pestisida",
+                label: "Guardrail Anti-Dosis Pestisida",
+                status: "fallback",
+                durasi_ms: 1,
+                ringkasan: "Takaran pestisida disensor otomatis dan rujukan PPL diaktifkan.",
+                sumber: "Deterministic Safety Guardrail"
+            });
+        }
 
         const { error: assistantMessageError } = await supabaseAdmin
             .from("pesan_percakapan")

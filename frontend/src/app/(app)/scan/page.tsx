@@ -15,6 +15,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Wrench,
   Zap,
@@ -909,6 +910,12 @@ export default function ScanPage() {
                 </div>
               )}
 
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#E6F4EA] px-2.5 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
+                  <ShieldCheck className="size-3" />
+                  <span>Guardrail PHT Aktif: Tanpa Dosis Pestisida Kimia</span>
+                </span>
+              </div>
               <p className="text-[10.5px] leading-4 text-[#859689]">
                 *{apiResult.disclaimer}
               </p>
@@ -998,7 +1005,13 @@ export default function ScanPage() {
             </button>
           )}
           <Link
-            href="/asisten"
+            href={
+              apiResult
+                ? `/asisten?prompt=${encodeURIComponent(
+                    `Barusan hasil scan di ${selectedLand?.name ?? "lahan saya"} terdeteksi ${apiResult.hasil_deteksi.nama_opt} (keyakinan ${Math.round(apiResult.hasil_deteksi.tingkat_keyakinan * 100)}%). Tolong cek cuaca BMKG & jadwal saya, lalu susun rencana penanganan PHT dan jadwal pemantauannya.`
+                  )}`
+                : "/asisten"
+            }
             className="shrink-0 rounded-[16px] bg-[#E6F4EA] px-4 py-3.5 text-[13px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#d7eedc]"
           >
             {t.askAi}
