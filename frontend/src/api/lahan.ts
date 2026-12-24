@@ -4,6 +4,7 @@ import { apiRequest } from "./client";
 import type {
   CreateLahanPayload,
   CreateLahanResponseApi,
+  KecamatanKuninganItemApi,
   LahanApi,
   NearestWilayahApi,
   UpdateLahanPayload,
@@ -17,6 +18,16 @@ export async function getWilayah(
     ? `?induk_kode=${encodeURIComponent(indukKode)}`
     : "";
   return apiRequest<WilayahResponseApi>(`/api/v1/wilayah${query}`);
+}
+
+export async function getKuninganKecamatanList(): Promise<
+  KecamatanKuninganItemApi[]
+> {
+  const data = await apiRequest<{ kecamatan: KecamatanKuninganItemApi[] }>(
+    "/api/v1/wilayah/kuningan",
+    { requireAuth: false }
+  );
+  return data.kecamatan ?? [];
 }
 
 export async function getNearestWilayah(

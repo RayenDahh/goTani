@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Bell,
@@ -20,6 +20,10 @@ import {
   ScanLine,
   Sun,
 } from "lucide-react";
+import {
+  getKuninganKecamatanList,
+  type KecamatanKuninganItemApi,
+} from "@/api";
 import { useGoTani } from "@/context/GoTaniContext";
 import { useToast } from "@/components/ToastProvider";
 import { getUiText } from "@/lib/i18n";
@@ -61,6 +65,7 @@ export default function BerandaPage() {
     gpsStatus,
     dashboardWeather,
     dashboardForecast,
+    selectWeatherRegion,
     detectLocationWeather,
     setActiveLandId,
     toggleScheduleStatus,
@@ -68,6 +73,24 @@ export default function BerandaPage() {
   const t = getUiText(language).beranda;
   const { showToast } = useToast();
   const [showForecast, setShowForecast] = useState(false);
+  const [kecamatanList, setKecamatanList] = useState<KecamatanKuninganItemApi[]>([]);
+  const [selectedAdm4, setSelectedAdm4] = useState("32.08.09.1002");
+
+  useEffect(() => {
+    let active = true;
+    getKuninganKecamatanList()
+      .then((list) => {
+        if (active && list.length > 0) {
+          setKecamatanList(list);
+        }
+      })
+      .catch(() => {
+        // Backend offline; keep default
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const todayTasks = schedules.filter((s) => s.dayNum === "11");
   const remainingCount = todayTasks.filter((s) => s.status !== "Selesai").length;
@@ -116,11 +139,37 @@ export default function BerandaPage() {
               <MapPin className="size-3.5" />
               <span>{farmer.location}</span>
             </span>
+            {kecamatanList.length > 0 && (
+              <select
+                aria-label="Pilih Kecamatan Kabupaten Kuningan"
+                value={selectedAdm4}
+                onChange={async (e) => {
+                  const adm4 = e.target.value;
+                  setSelectedAdm4(adm4);
+                  const found = kecamatanList.find((k) => k.kode_adm4 === adm4);
+                  if (found) {
+                    const label = `Kec. ${found.nama}, Kab. Kuningan`;
+                    await selectWeatherRegion(adm4, label);
+                    showToast(`Cuaca BMKG diperbarui: ${label}`, "success");
+                  }
+                }}
+                className="rounded-full border border-[#C8E6D0] bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-[#1E6B38] outline-none focus:border-[#1E6B38]"
+              >
+                {kecamatanList.map((kec) => (
+                  <option key={kec.kode} value={kec.kode_adm4}>
+                    Kec. {kec.nama}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               disabled={gpsStatus === "loading"}
               onClick={async () => {
                 const res = await detectLocationWeather();
+                if (res.ok && res.nearest) {
+                  setSelectedAdm4(res.nearest.kode_adm4);
+                }
                 showToast(res.message, res.ok ? "success" : "info");
               }}
               className="inline-flex items-center gap-1 rounded-full border border-[#C8E6D0] bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#d7eedc] disabled:opacity-60"

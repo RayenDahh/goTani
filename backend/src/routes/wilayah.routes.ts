@@ -28,6 +28,77 @@ function haversineKm(
 }
 
 // ============================================
+// GET /api/v1/wilayah/kuningan
+// Daftar 32 kecamatan di Kabupaten Kuningan beserta kode ADM4 utama
+// untuk pemilih lokasi cuaca cepat di Beranda (publik, baca-saja).
+// ============================================
+
+router.get("/kuningan", async (_req: Request, res: Response) => {
+    try {
+        const [{ data: kecamatanRows, error: kecError }, { data: desaRows, error: desaError }] =
+            await Promise.all([
+                supabaseAdmin
+                    .from("wilayah")
+                    .select("kode, nama, lat, lon")
+                    .eq("tingkat", "kecamatan")
+                    .eq("induk_kode", "32.08")
+                    .order("nama", { ascending: true }),
+                supabaseAdmin
+                    .from("wilayah")
+                    .select("kode, nama, induk_kode, lat, lon")
+                    .eq("tingkat", "desa")
+                    .not("lat", "is", null)
+                    .not("lon", "is", null)
+            ]);
+
+        if (kecError || desaError) {
+            return res.status(500).json({
+                status: "error",
+                error: {
+                    code: "INTERNAL_ERROR",
+                    message: "Gagal mengambil daftar kecamatan Kuningan.",
+                    detail: null
+                }
+            });
+        }
+
+        const desaByKec = new Map<string, { kode: string; nama: string }>();
+        for (const d of desaRows ?? []) {
+            if (d.induk_kode && !desaByKec.has(d.induk_kode)) {
+                desaByKec.set(d.induk_kode, { kode: d.kode, nama: d.nama });
+            }
+        }
+
+        const kecamatan = (kecamatanRows ?? []).map(k => {
+            const mainDesa = desaByKec.get(k.kode);
+            return {
+                kode: k.kode,
+                nama: k.nama,
+                kode_adm4: mainDesa?.kode ?? "32.08.09.1002",
+                desa_utama: mainDesa?.nama ?? k.nama,
+                lat: k.lat,
+                lon: k.lon
+            };
+        });
+
+        return res.status(200).json({
+            status: "success",
+            data: { kecamatan }
+        });
+    } catch (error) {
+        console.error("Kesalahan GET wilayah/kuningan:", error);
+        return res.status(500).json({
+            status: "error",
+            error: {
+                code: "INTERNAL_ERROR",
+                message: "Gagal mengambil daftar kecamatan Kuningan.",
+                detail: null
+            }
+        });
+    }
+});
+
+// ============================================
 // GET /api/v1/wilayah/terdekat?lat=-6.97&lon=108.47
 // Mencocokkan koordinat GPS ke desa/kecamatan terdekat
 // di Kabupaten Kuningan untuk prakiraan cuaca BMKG.
