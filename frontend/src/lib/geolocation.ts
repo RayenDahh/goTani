@@ -18,56 +18,71 @@ export class GeolocationError extends Error {
   }
 }
 
-export function requestBrowserLocation(): Promise<BrowserCoords> {
+function getPositionOnce(
+  options: PositionOptions
+): Promise<GeolocationPosition> {
   return new Promise((resolve, reject) => {
-    if (typeof window === "undefined" || !("geolocation" in navigator)) {
-      reject(
-        new GeolocationError(
-          "UNSUPPORTED",
-          "Browser Anda tidak mendukung deteksi lokasi GPS."
-        )
-      );
-      return;
+    navigator.geolocation.getCurrentPosition(resolve, reject, options);
+  });
+}
+
+function mapPositionError(error: GeolocationPositionError): GeolocationError {
+  if (error.code === error.PERMISSION_DENIED) {
+    return new GeolocationError(
+      "DENIED",
+      "Izin lokasi ditolak. Aktifkan izin lokasi di browser atau pilih kecamatan secara manual."
+    );
+  }
+  if (error.code === error.TIMEOUT) {
+    return new GeolocationError(
+      "TIMEOUT",
+      "Waktu deteksi lokasi habis. Anda bisa memilih kecamatan Kuningan secara manual."
+    );
+  }
+  return new GeolocationError(
+    "UNAVAILABLE",
+    "Browser tidak dapat membaca lokasi perangkat (umum di Brave/desktop). Silakan pilih kecamatan Kuningan secara manual."
+  );
+}
+
+export async function requestBrowserLocation(): Promise<BrowserCoords> {
+  if (typeof window === "undefined" || !("geolocation" in navigator)) {
+    throw new GeolocationError(
+      "UNSUPPORTED",
+      "Browser Anda tidak mendukung deteksi lokasi GPS."
+    );
+  }
+
+  // Mulai dengan akurasi standar (Wi-Fi/CoreLocation) agar cepat & stabil di laptop/macOS,
+  // lalu fallback ke high accuracy jika diperlukan (mis. perangkat mobile dengan GPS).
+  try {
+    const pos = await getPositionOnce({
+      enableHighAccuracy: false,
+      timeout: 8000,
+      maximumAge: 600000,
+    });
+    return {
+      lat: Number(pos.coords.latitude.toFixed(6)),
+      lon: Number(pos.coords.longitude.toFixed(6)),
+    };
+  } catch (firstErr) {
+    const geoErr = firstErr as GeolocationPositionError;
+    if (geoErr?.code === geoErr?.PERMISSION_DENIED) {
+      throw mapPositionError(geoErr);
     }
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        resolve({
-          lat: Number(position.coords.latitude.toFixed(6)),
-          lon: Number(position.coords.longitude.toFixed(6)),
-        });
-      },
-      (error) => {
-        if (error.code === error.PERMISSION_DENIED) {
-          reject(
-            new GeolocationError(
-              "DENIED",
-              "Izin lokasi ditolak. Aktifkan izin lokasi di browser untuk mendeteksi cuaca sekitar Anda."
-            )
-          );
-          return;
-        }
-        if (error.code === error.TIMEOUT) {
-          reject(
-            new GeolocationError(
-              "TIMEOUT",
-              "Waktu deteksi lokasi habis. Silakan coba lagi."
-            )
-          );
-          return;
-        }
-        reject(
-          new GeolocationError(
-            "UNAVAILABLE",
-            "Lokasi GPS sedang tidak tersedia. Pastikan layanan lokasi perangkat aktif."
-          )
-        );
-      },
-      {
+    try {
+      const pos = await getPositionOnce({
         enableHighAccuracy: true,
-        timeout: 10000,
+        timeout: 8000,
         maximumAge: 300000,
-      }
-    );
-  });
+      });
+      return {
+        lat: Number(pos.coords.latitude.toFixed(6)),
+        lon: Number(pos.coords.longitude.toFixed(6)),
+      };
+    } catch (secondErr) {
+      throw mapPositionError(secondErr as GeolocationPositionError);
+    }
+  }
 }

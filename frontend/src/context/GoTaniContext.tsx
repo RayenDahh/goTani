@@ -488,6 +488,7 @@ interface GoTaniContextValue extends GoTaniState {
   dashboardForecast: PrakiraanMendatangApi[];
   diagnosisHistory: RiwayatDiagnosaItemApi[];
   refreshFromApi: () => Promise<void>;
+  selectWeatherRegion: (kodeAdm4: string, locationLabel: string) => Promise<void>;
   detectLocationWeather: () => Promise<{
     ok: boolean;
     message: string;
@@ -581,6 +582,20 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
       }
     },
     []
+  );
+
+  const selectWeatherRegion = useCallback(
+    async (kodeAdm4: string, locationLabel: string) => {
+      await syncKuninganWeather(kodeAdm4);
+      setState((prev) => ({
+        ...prev,
+        farmer: {
+          ...prev.farmer,
+          location: locationLabel,
+        },
+      }));
+    },
+    [syncKuninganWeather]
   );
 
   const detectLocationWeather = useCallback(async () => {
@@ -1117,6 +1132,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         dashboardForecast,
         diagnosisHistory,
         refreshFromApi,
+        selectWeatherRegion,
         detectLocationWeather,
         setLanguage,
         setActiveLandId,

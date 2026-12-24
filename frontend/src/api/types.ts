@@ -61,6 +61,15 @@ export interface NearestWilayahApi {
   di_dalam_kuningan: boolean;
 }
 
+export interface KecamatanKuninganItemApi {
+  kode: string;
+  nama: string;
+  kode_adm4: string;
+  desa_utama: string;
+  lat: number | null;
+  lon: number | null;
+}
+
 export interface LahanApi {
   lahan_id: string;
   nama_lahan: string;
