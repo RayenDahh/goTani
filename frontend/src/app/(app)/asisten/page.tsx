@@ -3,7 +3,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, Loader2, Paperclip, Send, Sparkles } from "lucide-react";
-import { isUuid, sendAsistenChat } from "@/api";
+import {
+  getLatestAsistenChat,
+  isUuid,
+  sendAsistenChat,
+  type AsistenChatHistoryMessageApi,
+} from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
@@ -192,22 +197,152 @@ function buildAiPlan(prompt: string): {
   };
 }
 
+function mapStoredMessages(
+  messages: AsistenChatHistoryMessageApi[],
+  activeLand: { id: string; name: string } | undefined,
+): ChatTurn[] {
+  const turns: ChatTurn[] = [];
+
+  for (const message of messages) {
+    if (message.peran === "petani") {
+      turns.push({
+        id: message.id,
+        userText: message.teks,
+        duration: "Riwayat",
+        thinking: false,
+        steps: [],
+      });
+      continue;
+    }
+
+    const turn = turns[turns.length - 1];
+    if (!turn || turn.replyText) continue;
+    turn.replyText = message.teks;
+
+    const suggestions = message.metadata.aksi_disarankan;
+    const firstSuggestion = Array.isArray(suggestions)
+      ? suggestions.find(isScheduleSuggestion)
+      : undefined;
+
+    if (firstSuggestion) {
+      const data = firstSuggestion.data;
+      if (
+        typeof data.tanggal === "string" &&
+        typeof data.aktivitas === "string" &&
+        typeof data.jenis_aktivitas === "string" &&
+        (data.prioritas === "rendah" ||
+          data.prioritas === "sedang" ||
+          data.prioritas === "tinggi")
+      ) {
+        turn.action = {
+          scheduleTitle: data.aktivitas,
+          landName: activeLand?.name ?? "Lahan Aktif",
+          lahanId: activeLand?.id,
+          tanggal: data.tanggal,
+          prioritas: data.prioritas,
+          jenisAktivitas: data.jenis_aktivitas,
+          time: "07:30",
+          dayNum: data.tanggal.slice(8, 10),
+          items: [
+            `${data.aktivitas} (${data.tanggal})`,
+            `Prioritas: ${data.prioritas}`,
+          ],
+          approved: false,
+        };
+      }
+    }
+  }
+
+  return turns;
+}
+
+function isScheduleSuggestion(
+  value: unknown,
+): value is {
+  tipe: "buat_jadwal";
+  data: Record<string, unknown>;
+} {
+  if (typeof value !== "object" || value === null || !("data" in value)) {
+    return false;
+  }
+
+  const data = value.data;
+  return (
+    "tipe" in value &&
+    value.tipe === "buat_jadwal" &&
+    typeof data === "object" &&
+    data !== null &&
+    !Array.isArray(data)
+  );
+}
+
 export default function AsistenPage() {
   const { showToast } = useToast();
   const { language, lands, activeLandId, apiMode, addSchedule, recordAiAction } =
     useGoTani();
   const t = getUiText(language).asisten;
-  const [turns, setTurns] = useState<ChatTurn[]>(INITIAL_TURNS);
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState("");
   const [isBusy, setIsBusy] = useState(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [percakapanId, setPercakapanId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const activeLand = lands.find((l) => l.id === activeLandId) ?? lands[0];
+  const activeLandName = activeLand?.name;
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [turns]);
+
+  useEffect(() => {
+    if (apiMode !== "live") {
+      setTurns(INITIAL_TURNS);
+      setPercakapanId(null);
+      setIsLoadingHistory(false);
+      return;
+    }
+
+    if (!isUuid(activeLandId)) {
+      setTurns([]);
+      setPercakapanId(null);
+      setIsLoadingHistory(false);
+      return;
+    }
+
+    let cancelled = false;
+    setTurns([]);
+    setPercakapanId(null);
+    setIsLoadingHistory(true);
+
+    void getLatestAsistenChat(activeLandId)
+      .then((history) => {
+        if (cancelled) return;
+        setPercakapanId(history.percakapan_id);
+        setTurns(
+          mapStoredMessages(history.pesan, {
+            id: activeLandId ?? "",
+            name: activeLandName ?? "Lahan Aktif",
+          }),
+        );
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          showToast(
+            error instanceof Error
+              ? error.message
+              : "Riwayat percakapan gagal dimuat.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingHistory(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiMode, activeLandId, activeLandName, showToast]);
 
   const runSimulatedTurn = (id: string, trimmed: string) => {
     const plan = buildAiPlan(trimmed);
@@ -263,7 +398,11 @@ export default function AsistenPage() {
 
   const sendMessage = async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || isBusy) return;
+    if (!trimmed || isBusy || isLoadingHistory) return;
+    if (apiMode === "live" && !isUuid(activeLandId)) {
+      showToast("Pilih atau tambahkan lahan sebelum menghubungi Agen AI.");
+      return;
+    }
 
     const id = `turn-${Date.now()}`;
     const fallbackPlan = buildAiPlan(trimmed);
@@ -279,7 +418,7 @@ export default function AsistenPage() {
         duration: "...",
         thinking: true,
         steps:
-          apiMode === "live" && isUuid(activeLandId)
+          apiMode === "live"
             ? [
                 {
                   title: "Menghubungi Agen AI GoTani",
@@ -291,7 +430,7 @@ export default function AsistenPage() {
       },
     ]);
 
-    if (apiMode === "live" && isUuid(activeLandId)) {
+    if (apiMode === "live") {
       const startedAt = Date.now();
       try {
         const res = await sendAsistenChat({
@@ -346,13 +485,32 @@ export default function AsistenPage() {
         );
         setIsBusy(false);
         return;
-      } catch {
-        // Fallback otomatis ke simulasi jika endpoint /api/v1/asisten/chat belum aktif
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Agen AI tidak dapat dihubungi.";
         setTurns((prev) =>
           prev.map((t) =>
-            t.id === id ? { ...t, steps: fallbackPlan.steps } : t
+            t.id === id
+              ? {
+                  ...t,
+                  thinking: false,
+                  duration: "Gagal",
+                  steps: [
+                    {
+                      title: "Agen AI tidak dapat dihubungi",
+                      desc: message,
+                      done: false,
+                    },
+                  ],
+                }
+              : t
           )
         );
+        showToast(message);
+        setIsBusy(false);
+        return;
       }
     }
 
@@ -410,7 +568,7 @@ export default function AsistenPage() {
           <button
             key={q}
             type="button"
-            disabled={isBusy}
+            disabled={isBusy || isLoadingHistory}
             onClick={() => sendMessage(q)}
             className="rounded-full border border-[#C8E6D0] bg-white px-3 py-1.5 text-[11.5px] font-medium text-[#1E6B38] shadow-xs transition-all hover:bg-[#E6F4EA] active:scale-95 disabled:opacity-50"
           >
@@ -437,8 +595,10 @@ export default function AsistenPage() {
                   <Sparkles className="size-4 text-[#1E6B38]" />
                   <span className="text-[12px] font-semibold text-[#143D22]">
                     {turn.thinking
-                      ? "Agen GoTani sedang menjalankan 3 langkah..."
-                      : "Agen GoTani menjalankan 3 langkah"}
+                      ? "Agen GoTani sedang menganalisis..."
+                      : turn.steps.length > 0
+                        ? "Agen GoTani selesai menganalisis"
+                        : "Percakapan tersimpan"}
                   </span>
                 </div>
                 <span className="rounded-full bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
@@ -557,13 +717,13 @@ export default function AsistenPage() {
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          disabled={isBusy}
+          disabled={isBusy || isLoadingHistory}
           placeholder="Beri perintah ke Agen AI..."
           className="flex-1 bg-transparent text-[12.5px] text-[#162619] outline-none placeholder:text-[#859689] disabled:opacity-60"
         />
         <button
           type="submit"
-          disabled={isBusy || !input.trim()}
+          disabled={isBusy || isLoadingHistory || !input.trim()}
           aria-label="Kirim pesan"
           className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-white transition-all hover:bg-[#143D22] active:scale-95 disabled:opacity-50"
         >
