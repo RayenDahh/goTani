@@ -10,9 +10,11 @@ import dashboardRoutes from "./routes/dashboard.routes.js";
 import cuacaRoutes from "./routes/cuaca.routes.js";
 import diagnosaRoutes from "./routes/diagnosa.routes.js";
 import asistenRoutes from "./routes/asisten.routes.js";
+import asistenOptimasiRoutes from "./routes/asisten-optimasi.routes.js";
 import internalCuacaRoutes from "./routes/internal-cuaca.routes.js";
 import internalRiwayatRoutes from "./routes/internal-riwayat.routes.js";
 import internalPengetahuanRoutes from "./routes/internal-pengetahuan.routes.js";
+import internalJadwalRoutes from "./routes/internal-jadwal.routes.js";
 
 const app = express();
 
@@ -83,11 +85,13 @@ app.use("/api/v1/dashboard", dashboardRoutes);
 app.use("/api/v1/cuaca", cuacaRoutes);
 app.use("/api/v1/diagnosa", diagnosaRoutes);
 app.use("/api/v1/asisten/chat", asistenRoutes);
+app.use("/api/v1/asisten", asistenOptimasiRoutes);
 
 // Endpoint internal untuk AI Agent.
 app.use("/internal/v1", internalCuacaRoutes);
 app.use("/internal/v1", internalRiwayatRoutes);
 app.use("/internal/v1", internalPengetahuanRoutes);
+app.use("/internal/v1", internalJadwalRoutes);
 
 app.use((_req, res) => {
     res.status(404).json({

@@ -190,6 +190,7 @@ function parseAreaToM2(area: string): number {
 
 function mapActivityTypeToApi(activityType: string): string {
   const lower = activityType.toLowerCase();
+  if (lower.includes("tanam")) return "tanam";
   if (lower.includes("pupuk")) return "pemupukan";
   if (
     lower.includes("siram") ||
@@ -198,12 +199,26 @@ function mapActivityTypeToApi(activityType: string): string {
   ) {
     return "pengairan";
   }
+  if (lower.includes("siang") || lower.includes("gulma")) return "penyiangan";
   if (lower.includes("semprot") || lower.includes("hama") || lower.includes("opt")) {
     return "penyemprotan";
   }
   if (lower.includes("panen")) return "panen";
   if (lower.includes("pantau") || lower.includes("cek")) return "pemantauan";
   return "lainnya";
+}
+
+function normalizeSumberToApi(
+  sumber?: SumberJadwalApi,
+  fromAi?: boolean
+): SumberJadwalApi {
+  if (sumber === "asisten_ai" || sumber === "asisten_chat") {
+    return "asisten_chat";
+  }
+  if (sumber === "diagnosa_ai" || sumber === "fase_tanam" || sumber === "manual") {
+    return sumber;
+  }
+  return fromAi ? "asisten_chat" : "manual";
 }
 
 function mapApiActivityToUi(jenis: string): string {
@@ -480,6 +495,11 @@ interface GoTaniContextValue extends GoTaniState {
   ) => void;
   archiveLand: (id: string) => void;
   addSchedule: (item: Omit<ScheduleItem, "id">) => void;
+  rescheduleSchedule: (
+    id: string,
+    newDate: string,
+    reason?: string | null
+  ) => void;
   toggleScheduleStatus: (id: string) => AgendaStatus | null;
   deleteSchedule: (id: string) => void;
   markNotifRead: (id: string) => void;
@@ -1149,7 +1169,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         tanggal,
         aktivitas: item.title,
         jenis_aktivitas: mapActivityTypeToApi(item.activityType),
-        sumber: item.sumber || (item.fromAi ? "diagnosa_ai" : "manual"),
+        sumber: normalizeSumberToApi(item.sumber, item.fromAi),
         prioritas: item.prioritas || "sedang",
         catatan: item.subtitle || null,
         diagnosa_id: item.diagnosaId ?? null,
@@ -1163,6 +1183,39 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
           }));
         })
         .catch(() => {});
+    }
+  };
+
+  const rescheduleSchedule = (
+    id: string,
+    newDate: string,
+    reason?: string | null
+  ) => {
+    const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(newDate)
+      ? newDate
+      : getJakartaTodayIso();
+    setState((prev) => ({
+      ...prev,
+      schedules: prev.schedules.map((s) =>
+        s.id === id
+          ? {
+              ...s,
+              tanggal: safeDate,
+              dayNum: safeDate.slice(8, 10),
+              subtitle: reason
+                ? `${s.landName} • Digeser AI: ${reason}`
+                : `${s.landName} • Digeser ke ${formatShortDayMonthId(safeDate)}`,
+              fromAi: true,
+            }
+          : s
+      ),
+    }));
+
+    if (apiMode === "live" && isUuid(id)) {
+      void updateJadwal(id, {
+        tanggal: safeDate,
+        catatan: reason ? `Digeser oleh Agen AI: ${reason}` : undefined,
+      }).catch(() => {});
     }
   };
 
@@ -1286,6 +1339,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         updateLand,
         archiveLand,
         addSchedule,
+        rescheduleSchedule,
         toggleScheduleStatus,
         deleteSchedule,
         markNotifRead,
