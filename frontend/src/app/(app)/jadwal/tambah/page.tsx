@@ -1,45 +1,60 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Calendar, ChevronDown } from "lucide-react";
+import { Calendar, ChevronDown, Clock } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
+import { addDaysIso, getJakartaTodayIso } from "@/lib/date";
 
 const ACTIVITIES = ["Penyiraman", "Pemupukan", "Semprot Hama", "Panen"];
-const DAY_OPTIONS = [
-  { num: "11", label: "Hari Ini (Rab, 11 Des)" },
-  { num: "12", label: "Besok (Kam, 12 Des)" },
-  { num: "13", label: "Jumat, 13 Des" },
-  { num: "14", label: "Sabtu, 14 Des" },
-];
 
 export default function TambahJadwalPage() {
   const router = useRouter();
   const { showToast } = useToast();
-  const { lands, addSchedule } = useGoTani();
+  const { lands, activeLandId, addSchedule } = useGoTani();
+
+  const todayIso = useMemo(() => getJakartaTodayIso(), []);
+  const quickDates = useMemo(
+    () => [
+      { label: "Hari Ini", iso: todayIso },
+      { label: "Besok", iso: addDaysIso(todayIso, 1) },
+      { label: "+3 Hari", iso: addDaysIso(todayIso, 3) },
+      { label: "+7 Hari", iso: addDaysIso(todayIso, 7) },
+    ],
+    [todayIso]
+  );
 
   const [activity, setActivity] = useState("Pemupukan");
-  const [land, setLand] = useState(lands[0]?.name ?? "Blok A - Padi");
-  const [dayNum, setDayNum] = useState("11");
+  const [selectedLandId, setSelectedLandId] = useState(
+    () => lands.find((l) => l.id === activeLandId)?.id ?? lands[0]?.id ?? ""
+  );
+  const [tanggal, setTanggal] = useState<string>(todayIso);
   const [time, setTime] = useState("07:30");
   const [notes, setNotes] = useState("Pupuk NPK susulan fase vegetatif");
   const [autoReschedule, setAutoReschedule] = useState(true);
 
+  const selectedLand =
+    lands.find((l) => l.id === selectedLandId) ?? lands[0];
+  const landName = selectedLand?.name ?? "Lahan Aktif";
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(tanggal) ? tanggal : todayIso;
     addSchedule({
-      dayNum,
+      lahanId: selectedLand?.id,
+      tanggal: safeDate,
+      dayNum: safeDate.slice(8, 10),
       time,
       title: `${activity} — ${notes.slice(0, 32)}`,
-      subtitle: `${land}${autoReschedule ? " • Auto-Cuaca AI Aktif" : ""}`,
-      landName: land,
+      subtitle: `${landName}${autoReschedule ? " • Auto-Cuaca AI Aktif" : ""}`,
+      landName,
       activityType: activity,
       status: "Terjadwal",
       accent: activity === "Penyiraman" ? "#0284C7" : "#D97706",
     });
-    showToast(`Jadwal ${activity} untuk ${land} berhasil disimpan!`);
+    showToast(`Jadwal ${activity} untuk ${landName} berhasil disimpan!`);
     router.push("/jadwal");
   };
 
@@ -86,12 +101,12 @@ export default function TambahJadwalPage() {
           <div className="relative">
             <select
               id="sched-land"
-              value={land}
-              onChange={(e) => setLand(e.target.value)}
+              value={selectedLand?.id ?? ""}
+              onChange={(e) => setSelectedLandId(e.target.value)}
               className="w-full appearance-none rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 pr-9 text-[13px] font-medium text-[#162619] outline-none focus:border-[#1E6B38] focus:bg-white"
             >
               {lands.map((l) => (
-                <option key={l.id} value={l.name}>
+                <option key={l.id} value={l.id}>
                   {l.name} ({l.variety})
                 </option>
               ))}
@@ -103,25 +118,41 @@ export default function TambahJadwalPage() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label
-              htmlFor="sched-day"
+              htmlFor="sched-date"
               className="block text-[12px] font-semibold text-[#162619]"
             >
               Tanggal
             </label>
-            <div className="relative">
-              <select
-                id="sched-day"
-                value={dayNum}
-                onChange={(e) => setDayNum(e.target.value)}
-                className="w-full appearance-none rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 pr-9 text-[13px] font-medium text-[#162619] outline-none focus:border-[#1E6B38] focus:bg-white"
-              >
-                {DAY_OPTIONS.map((d) => (
-                  <option key={d.num} value={d.num}>
-                    {d.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-[#546658]" />
+            <div className="flex items-center gap-2 rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 focus-within:border-[#1E6B38] focus-within:bg-white">
+              <Calendar className="size-4 shrink-0 text-[#1E6B38]" />
+              <input
+                id="sched-date"
+                type="date"
+                required
+                min={todayIso}
+                value={tanggal}
+                onChange={(e) => setTanggal(e.target.value)}
+                className="w-full bg-transparent text-[13px] font-medium text-[#162619] outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {quickDates.map((q) => {
+                const active = tanggal === q.iso;
+                return (
+                  <button
+                    key={q.label}
+                    type="button"
+                    onClick={() => setTanggal(q.iso)}
+                    className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold transition-colors ${
+                      active
+                        ? "bg-[#1E6B38] text-white"
+                        : "bg-[#F6F8F4] text-[#546658] hover:bg-[#E6F4EA] hover:text-[#1E6B38]"
+                    }`}
+                  >
+                    {q.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -133,7 +164,7 @@ export default function TambahJadwalPage() {
               Jam (WIB)
             </label>
             <div className="flex items-center gap-2 rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 focus-within:border-[#1E6B38] focus-within:bg-white">
-              <Calendar className="size-4 shrink-0 text-[#1E6B38]" />
+              <Clock className="size-4 shrink-0 text-[#1E6B38]" />
               <input
                 id="sched-time"
                 type="time"

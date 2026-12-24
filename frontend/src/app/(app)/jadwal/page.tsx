@@ -1,26 +1,24 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { Check, Sparkles, Trash2 } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
 import { AgendaStatus, useGoTani } from "@/context/GoTaniContext";
+import {
+  buildDaysStrip,
+  formatMonthYearId,
+  formatShortDayMonthId,
+  getJakartaTodayIso,
+} from "@/lib/date";
 import { getUiText } from "@/lib/i18n";
-
-const DAYS_STRIP = [
-  { day: "Sen", num: "09" },
-  { day: "Sel", num: "10" },
-  { day: "Rab", num: "11" },
-  { day: "Kam", num: "12" },
-  { day: "Jum", num: "13" },
-  { day: "Sab", num: "14" },
-];
 
 export default function JadwalPage() {
   const { showToast } = useToast();
   const {
     language,
     lands,
+    activeLandId,
     schedules,
     addSchedule,
     toggleScheduleStatus,
@@ -28,13 +26,21 @@ export default function JadwalPage() {
     recordAiAction,
   } = useGoTani();
   const t = getUiText(language).jadwal;
-  const [selectedDay, setSelectedDay] = useState("11");
+  const daysStrip = useMemo(() => buildDaysStrip(6, 0), []);
+  const [selectedDate, setSelectedDate] = useState<string>(() =>
+    getJakartaTodayIso()
+  );
   const [statusFilter, setStatusFilter] = useState<"semua" | "aktif" | "selesai">(
     "semua"
   );
   const [recommendationApplied, setRecommendationApplied] = useState(false);
 
-  const daySchedules = schedules.filter((s) => s.dayNum === selectedDay);
+  const selectedDayNum = selectedDate.slice(8, 10);
+  const activeLand = lands.find((l) => l.id === activeLandId) ?? lands[0];
+
+  const daySchedules = schedules.filter((s) =>
+    s.tanggal ? s.tanggal === selectedDate : s.dayNum === selectedDayNum
+  );
   const filtered = daySchedules.filter((item) => {
     if (statusFilter === "aktif") return item.status !== "Selesai";
     if (statusFilter === "selesai") return item.status === "Selesai";
@@ -42,21 +48,24 @@ export default function JadwalPage() {
   });
 
   const applyAiRecommendation = () => {
+    const landName = activeLand?.name ?? "Lahan Aktif";
     addSchedule({
-      dayNum: selectedDay,
+      lahanId: activeLand?.id,
+      tanggal: selectedDate,
+      dayNum: selectedDayNum,
       time: "07:30",
-      title: "Semprot Fungisida Blok B (Dimajukan AI)",
-      subtitle: "Diterapkan sebelum hujan besok pukul 13:00 WIB",
-      landName: "Blok B - Cabai",
+      title: `Pemantauan & Perawatan ${landName} (Rekomendasi AI)`,
+      subtitle: "Dijadwalkan pagi hari sebelum potensi hujan siang",
+      landName,
       activityType: "Semprot Hama",
       status: "Terjadwal",
       accent: "#2E9E53",
       fromAi: true,
     });
     recordAiAction(
-      "Semprot Fungisida Blok B Dimajukan",
+      `Jadwal Perawatan ${landName} Ditambahkan`,
       "Jadwal Diperbarui Agen AI",
-      "Semprot fungisida Blok B dijadwalkan pagi ini pukul 07:30 WIB."
+      `Perawatan ${landName} dijadwalkan pukul 07:30 WIB pada ${formatShortDayMonthId(selectedDate)}.`
     );
     setRecommendationApplied(true);
     showToast("Rekomendasi Agen AI berhasil ditambahkan ke jadwal!");
@@ -77,7 +86,7 @@ export default function JadwalPage() {
             {t.title}
           </h1>
           <p className="text-[11px] text-[#546658] lg:text-[12px]">
-            Desember 2026 • {lands.length} {t.activeFields}
+            {formatMonthYearId(selectedDate)} • {lands.length} {t.activeFields}
           </p>
         </div>
         <Link
@@ -90,14 +99,16 @@ export default function JadwalPage() {
 
       {/* Date Strip with live task count dots */}
       <div className="grid grid-cols-6 gap-2 sm:gap-3">
-        {DAYS_STRIP.map((item) => {
-          const active = selectedDay === item.num;
-          const count = schedules.filter((s) => s.dayNum === item.num).length;
+        {daysStrip.map((item) => {
+          const active = selectedDate === item.iso;
+          const count = schedules.filter((s) =>
+            s.tanggal ? s.tanggal === item.iso : s.dayNum === item.num
+          ).length;
           return (
             <button
-              key={item.num}
+              key={item.iso}
               type="button"
-              onClick={() => setSelectedDay(item.num)}
+              onClick={() => setSelectedDate(item.iso)}
               className={`flex flex-col items-center gap-1 rounded-[16px] border py-2.5 transition-all active:scale-95 ${
                 active
                   ? "border-[#1E6B38] bg-[#1E6B38] text-white shadow-[0px_4px_14px_0px_rgba(30,107,56,0.22)]"
@@ -109,7 +120,7 @@ export default function JadwalPage() {
                   active ? "text-[#C8E6D0]" : "text-[#859689]"
                 }`}
               >
-                {item.day}
+                {item.isToday ? "Hari Ini" : item.day}
               </span>
               <span className="text-[14px] font-bold">{item.num}</span>
               <span
@@ -172,7 +183,7 @@ export default function JadwalPage() {
         <section className="space-y-3 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[15px] font-semibold text-[#162619]">
-              Agenda Tanggal {selectedDay} Des ({filtered.length})
+              Agenda Tanggal {formatShortDayMonthId(selectedDate)} ({filtered.length})
             </h2>
             <div className="flex gap-1.5">
               {[
