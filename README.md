@@ -67,15 +67,21 @@ goTani/
 2. Dilarang `push` langsung ke `main` dan `dev`.
 3. Buat branch dari `dev` (`feat/ai-gemini`, `feat/be-supabase`, `feat/fe-dashboard`), lalu buka Pull Request ke `dev`.
 4. Perubahan kontrak harus lewat PR, dicatat di `docs/CHANGELOG-kontrak.md`, dan disetujui Project Lead.
-5. Jangan commit rahasia. Salin `.env.example` menjadi `.env` dan isi sendiri.
+5. Jangan commit rahasia. Setiap layanan memakai file `.env` lokal masing-masing; jangan commit file tersebut.
 
 ## Menjalankan secara lokal
 
-1. `cp .env.example .env`, lalu isi nilainya.
-2. Jalankan tiap modul sesuai README di foldernya (akan ditambahkan oleh pemilik modul):
-   - `backend/`: API di `http://localhost:4000`
-   - `ai-agent/`: agen di `http://localhost:8001`
-   - `frontend/`: UI di `http://localhost:5173`
+1. Salin contoh konfigurasi, lalu isi nilai lokal:
+   - `backend/.env.example` → `backend/.env`
+   - `ai-agent/.env.example` → `ai-agent/.env`
+   - `frontend/.env.example` → `frontend/.env.local`
+2. Gunakan project URL dan publishable key Supabase yang sama. `INTERNAL_API_KEY` di `backend/.env` dan `ai-agent/.env` harus sama. Jangan pernah memasukkan `SUPABASE_SECRET_KEY` ke frontend atau mengirim file `.env` ke GitHub.
+3. Untuk Gemini asli, ubah `AGENT_MODE=mock` menjadi `AGENT_MODE=live` di `ai-agent/.env` dan isi `GEMINI_API_KEY`. Mode `mock` dapat dipakai tim untuk menguji integrasi tanpa key Gemini.
+4. Terapkan migration Supabase di `backend/supabase/migrations/` pada project Supabase tim. Migration `20261225010000_create_asisten_chat.sql` diperlukan agar riwayat chat tersimpan.
+5. Jalankan tiap layanan di terminal terpisah:
+   - `cd backend; npm install; npm run dev` — API di `http://localhost:4000`
+   - `cd ai-agent; npm install; npm run dev` — agen di `http://localhost:5000`
+   - `cd frontend; npm install; npm run dev` — UI di `http://localhost:5173`
 
 ## Dokumen
 

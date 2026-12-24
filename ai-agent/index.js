@@ -70,6 +70,24 @@ const ai = AGENT_MODE === "live"
   : null;
 const MODEL_NAME = "gemini-3.5-flash-lite";
 
+function getTodayJakarta() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date());
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+
+  if (!year || !month || !day) {
+    throw new Error("Gagal membaca tanggal Jakarta.");
+  }
+
+  return `${year}-${month}-${day}`;
+}
+
 // ==========================================
 // 1. BASIS PENGETAHUAN PHT LOKAL (RAG LITE)
 // ==========================================
@@ -603,7 +621,7 @@ Konteks lahan petani saat ini:
 - Komoditas: ${konteks_lahan.komoditas || "padi"} (${konteks_lahan.varietas || "-"})
 - Fase: ${konteks_lahan.fase_tanam || "-"} (${konteks_lahan.usia_hst || "-"} HST)
 - Lokasi: ${konteks_lahan.lokasi_nama || "Kuningan"} (Kode ADM4: ${konteks_lahan.kode_adm4 || "32.08.09.1002"})
-- Tanggal hari ini: 2026-12-12
+- Tanggal hari ini: ${getTodayJakarta()}
 
 Riwayat percakapan sebelumnya:
 ${riwayatTeks || "(Belum ada percakapan sebelumnya)"}
