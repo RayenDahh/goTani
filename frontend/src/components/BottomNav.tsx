@@ -4,19 +4,23 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Calendar, Home, ScanLine, ShieldCheck, User } from "lucide-react";
-
-const LEFT_ITEMS = [
-  { href: "/beranda", label: "Beranda", icon: Home },
-  { href: "/lahan", label: "Lahan", icon: ShieldCheck, matchPrefixes: ["/lahan", "/analisis"] },
-];
-
-const RIGHT_ITEMS = [
-  { href: "/jadwal", label: "Jadwal", icon: Calendar, matchPrefixes: ["/jadwal", "/asisten"] },
-  { href: "/profil", label: "Profil", icon: User, matchPrefixes: ["/profil", "/pengaturan", "/bantuan"] },
-];
+import { useGoTani } from "@/context/GoTaniContext";
+import { getUiText } from "@/lib/i18n";
 
 export function BottomNav() {
   const pathname = usePathname();
+  const { language } = useGoTani();
+  const t = getUiText(language).nav;
+
+  const LEFT_ITEMS = [
+    { href: "/beranda", label: t.shortHome, icon: Home },
+    { href: "/lahan", label: t.shortLands, icon: ShieldCheck, matchPrefixes: ["/lahan", "/analisis"] },
+  ];
+
+  const RIGHT_ITEMS = [
+    { href: "/jadwal", label: t.shortSchedule, icon: Calendar, matchPrefixes: ["/jadwal", "/asisten"] },
+    { href: "/profil", label: t.shortProfile, icon: User, matchPrefixes: ["/profil", "/pengaturan", "/bantuan"] },
+  ];
 
   const isActive = (href: string, matchPrefixes?: string[]) => {
     if (pathname === href) return true;

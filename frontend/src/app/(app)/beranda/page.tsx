@@ -1,46 +1,210 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Bell,
   Bot,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
+  CloudLightning,
+  CloudRain,
+  CloudSun,
   Droplets,
   Leaf,
+  Loader2,
+  LocateFixed,
   MapPin,
   ScanLine,
   Sun,
 } from "lucide-react";
+import {
+  getKuninganKecamatanList,
+  type KecamatanKuninganItemApi,
+} from "@/api";
+import { useGoTani } from "@/context/GoTaniContext";
+import { useToast } from "@/components/ToastProvider";
+import { getUiText } from "@/lib/i18n";
+
+const FORECAST_3D = [
+  { day: "Besok", cond: "Hujan Ringan", temp: "22°–27°C", rain: "80%", icon: "rain" },
+  { day: "Lusa", cond: "Cerah Berawan", temp: "21°–28°C", rain: "25%", icon: "partly" },
+  { day: "Hari +3", cond: "Cerah", temp: "22°–29°C", rain: "10%", icon: "sun" },
+];
+
+function classifyWeatherIcon(kondisi: string): "thunder" | "rain" | "cloudy" | "partly" | "sun" {
+  const lower = kondisi.toLowerCase();
+  if (lower.includes("petir")) return "thunder";
+  if (lower.includes("hujan")) return "rain";
+  if (lower.includes("cerah berawan")) return "partly";
+  if (lower.includes("berawan") || lower.includes("kabut") || lower.includes("udara")) return "cloudy";
+  return "sun";
+}
+
+function formatForecastDate(isoDate: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return new Intl.DateTimeFormat("id-ID", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(date);
+}
 
 export default function BerandaPage() {
+  const {
+    farmer,
+    language,
+    lands,
+    schedules,
+    unreadCount,
+    gpsStatus,
+    dashboardWeather,
+    dashboardForecast,
+    selectWeatherRegion,
+    detectLocationWeather,
+    setActiveLandId,
+    toggleScheduleStatus,
+  } = useGoTani();
+  const t = getUiText(language).beranda;
+  const { showToast } = useToast();
+  const [showForecast, setShowForecast] = useState(false);
+  const [kecamatanList, setKecamatanList] = useState<KecamatanKuninganItemApi[]>([]);
+  const [selectedAdm4, setSelectedAdm4] = useState("32.08.09.1002");
+
+  useEffect(() => {
+    let active = true;
+    getKuninganKecamatanList()
+      .then((list) => {
+        if (active && list.length > 0) {
+          setKecamatanList(list);
+        }
+      })
+      .catch(() => {
+        // Backend offline; keep default
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const todayTasks = schedules.filter((s) => s.dayNum === "11");
+  const remainingCount = todayTasks.filter((s) => s.status !== "Selesai").length;
+
+  const weatherTemp = dashboardWeather
+    ? `${Math.round(dashboardWeather.suhu_celcius)}°C`
+    : "24°C";
+  const weatherCond = dashboardWeather?.kondisi ?? "Cerah Berawan";
+  const weatherHeroIcon = classifyWeatherIcon(weatherCond);
+  const weatherLocation = dashboardWeather?.lokasi
+    ? `${dashboardWeather.lokasi}, Jawa Barat`
+    : farmer.location;
+  const weatherAdvice =
+    dashboardWeather?.peringatan_ai ??
+    (dashboardWeather
+      ? "Data prakiraan cuaca langsung dari BMKG untuk wilayah lahan Anda"
+      : "Hubungkan backend untuk memuat prakiraan BMKG live Kab. Kuningan");
+  const weatherHumidity = dashboardWeather
+    ? `${dashboardWeather.kelembapan_persen}%`
+    : "68%";
+  const weatherRain = dashboardWeather
+    ? dashboardWeather.curah_hujan_mm != null
+      ? `${dashboardWeather.curah_hujan_mm} mm`
+      : "—"
+    : "12%";
+
+  const forecastList =
+    dashboardForecast.length > 0
+      ? dashboardForecast.slice(0, 3).map((item) => ({
+          day: formatForecastDate(item.tanggal),
+          cond: item.kondisi,
+          temp: `${Math.round(item.suhu_min_celcius)}°–${Math.round(item.suhu_max_celcius)}°C`,
+          rain:
+            item.curah_hujan_mm != null ? `${item.curah_hujan_mm} mm` : "—",
+          icon: classifyWeatherIcon(item.kondisi),
+        }))
+      : FORECAST_3D;
+
   return (
-    <div className="space-y-5">
+    <div className="animate-fade-up space-y-5">
       {/* Header Greeting */}
       <header className="flex items-center justify-between">
         <div>
-          <div className="flex items-center gap-1 text-[11px] font-medium text-[#1E6B38]">
-            <MapPin className="size-3.5" />
-            <span>Kab. Kuningan, Jawa Barat</span>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-[#1E6B38]">
+            <span className="inline-flex items-center gap-1">
+              <MapPin className="size-3.5" />
+              <span>{farmer.location}</span>
+            </span>
+            {kecamatanList.length > 0 && (
+              <select
+                aria-label="Pilih Kecamatan Kabupaten Kuningan"
+                value={selectedAdm4}
+                onChange={async (e) => {
+                  const adm4 = e.target.value;
+                  setSelectedAdm4(adm4);
+                  const found = kecamatanList.find((k) => k.kode_adm4 === adm4);
+                  if (found) {
+                    const label = `Kec. ${found.nama}, Kab. Kuningan`;
+                    await selectWeatherRegion(adm4, label);
+                    showToast(`Cuaca BMKG diperbarui: ${label}`, "success");
+                  }
+                }}
+                className="rounded-full border border-[#C8E6D0] bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-[#1E6B38] outline-none focus:border-[#1E6B38]"
+              >
+                {kecamatanList.map((kec) => (
+                  <option key={kec.kode} value={kec.kode_adm4}>
+                    Kec. {kec.nama}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              disabled={gpsStatus === "loading"}
+              onClick={async () => {
+                const res = await detectLocationWeather();
+                if (res.ok && res.nearest) {
+                  setSelectedAdm4(res.nearest.kode_adm4);
+                }
+                showToast(res.message, res.ok ? "success" : "info");
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-[#C8E6D0] bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#d7eedc] disabled:opacity-60"
+            >
+              {gpsStatus === "loading" ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <LocateFixed className="size-3" />
+              )}
+              <span>{gpsStatus === "loading" ? "Mendeteksi..." : "Lokasi Saya"}</span>
+            </button>
           </div>
           <h1 className="mt-0.5 text-[20px] font-bold text-[#162619] lg:text-[24px]">
-            Halo, Asep
+            {t.hello}, {farmer.shortName}
           </h1>
         </div>
         <div className="flex items-center gap-2.5">
           <Link
             href="/asisten"
-            className="hidden items-center gap-2 rounded-full border border-[#C8E6D0] bg-[#E6F4EA] px-3.5 py-2 text-[12px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#d7eedc] sm:inline-flex"
+            className="hidden items-center gap-2 rounded-full border border-[#C8E6D0] bg-[#E6F4EA] px-3.5 py-2 text-[12px] font-semibold text-[#1E6B38] transition-all hover:bg-[#d7eedc] active:scale-95 sm:inline-flex"
           >
             <Bot className="size-4" />
-            <span>Tanya Agen AI</span>
+            <span>{t.askAi}</span>
           </Link>
           <Link
             href="/notifikasi"
             aria-label="Notifikasi"
-            className="relative flex size-10 items-center justify-center rounded-full border border-[#E2E8DF] bg-white text-[#162619] shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-colors hover:border-[#C8E6D0]"
+            className="relative flex size-10 items-center justify-center rounded-full border border-[#E2E8DF] bg-white text-[#162619] shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-all hover:border-[#C8E6D0] active:scale-95"
           >
             <Bell className="size-[18px]" />
-            <span className="absolute right-2.5 top-2.5 size-2 rounded-full bg-[#DC2626]" />
+            {unreadCount > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-[#DC2626] text-[9px] font-bold text-white">
+                {unreadCount}
+              </span>
+            )}
           </Link>
         </div>
       </header>
@@ -58,38 +222,105 @@ export default function BerandaPage() {
           <div className="flex items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-[10px] font-semibold tracking-wider text-[#A7E0B8] uppercase">
-                CUACA LAHAN SAAT INI
+                {t.weatherTitle}{dashboardWeather ? " • LIVE BMKG" : ""}
+              </p>
+              <p className="text-[11px] font-medium text-[#D8F3DF]">
+                {weatherLocation}
               </p>
               <div className="flex items-end gap-2">
                 <span className="text-[28px] font-bold leading-none lg:text-[34px]">
-                  24°C
+                  {weatherTemp}
                 </span>
                 <span className="pb-0.5 text-[13px] font-medium text-[#D8F3DF]">
-                  Cerah Berawan
+                  {weatherCond}
                 </span>
               </div>
               <p className="pt-0.5 text-[11px] text-[#C8E6D0]">
-                Ideal untuk penyemprotan pagi ini
+                {weatherAdvice}
               </p>
             </div>
             <div className="flex size-[52px] shrink-0 items-center justify-center rounded-[18px] bg-white/15">
-              <Sun className="size-7 text-[#FDE047]" />
+              {weatherHeroIcon === "thunder" ? (
+                <CloudLightning className="size-7 text-[#FDE047]" />
+              ) : weatherHeroIcon === "rain" ? (
+                <CloudRain className="size-7 text-[#7DD3FC]" />
+              ) : weatherHeroIcon === "cloudy" ? (
+                <Cloud className="size-7 text-[#E2E8F0]" />
+              ) : weatherHeroIcon === "partly" ? (
+                <CloudSun className="size-7 text-[#FDE047]" />
+              ) : (
+                <Sun className="size-7 text-[#FDE047]" />
+              )}
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-[12px] bg-white/12 px-2.5 py-2">
-              <p className="text-[10px] text-[#C8E6D0]">Kelembapan</p>
-              <p className="text-[13px] font-semibold text-white">68%</p>
+              <p className="text-[10px] text-[#C8E6D0]">{t.humidity}</p>
+              <p className="text-[13px] font-semibold text-white">
+                {weatherHumidity}
+              </p>
             </div>
             <div className="rounded-[12px] bg-white/12 px-2.5 py-2">
-              <p className="text-[10px] text-[#C8E6D0]">Peluang Hujan</p>
-              <p className="text-[13px] font-semibold text-white">12%</p>
+              <p className="text-[10px] text-[#C8E6D0]">
+                {dashboardWeather ? t.rainfall : t.rainChance}
+              </p>
+              <p className="text-[13px] font-semibold text-white">
+                {weatherRain}
+              </p>
             </div>
             <div className="rounded-[12px] bg-white/12 px-2.5 py-2">
-              <p className="text-[10px] text-[#C8E6D0]">Angin</p>
-              <p className="text-[13px] font-semibold text-white">9 km/j</p>
+              <p className="text-[10px] text-[#C8E6D0]">{t.source}</p>
+              <p className="text-[13px] font-semibold text-white">
+                {dashboardWeather?.sumber ?? "BMKG"}
+              </p>
             </div>
+          </div>
+
+          {/* Expandable 3-day Forecast */}
+          <div className="border-t border-white/15 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowForecast((prev) => !prev)}
+              className="flex w-full items-center justify-between text-[11px] font-semibold text-[#D8F3DF] transition-colors hover:text-white"
+            >
+              <span>{t.forecast3d}</span>
+              {showForecast ? (
+                <ChevronUp className="size-4" />
+              ) : (
+                <ChevronDown className="size-4" />
+              )}
+            </button>
+
+            {showForecast && (
+              <div className="animate-fade-up mt-2.5 grid grid-cols-3 gap-2">
+                {forecastList.map((f) => (
+                  <div
+                    key={f.day}
+                    className="rounded-[12px] bg-black/15 px-2.5 py-2 text-[10.5px]"
+                  >
+                    <p className="font-semibold text-white">{f.day}</p>
+                    <div className="my-1 flex items-center gap-1 text-[#D8F3DF]">
+                      {f.icon === "thunder" ? (
+                        <CloudLightning className="size-3.5 text-[#FDE047]" />
+                      ) : f.icon === "rain" ? (
+                        <CloudRain className="size-3.5 text-[#7DD3FC]" />
+                      ) : f.icon === "cloudy" ? (
+                        <Cloud className="size-3.5 text-[#E2E8F0]" />
+                      ) : f.icon === "partly" ? (
+                        <CloudSun className="size-3.5 text-[#FDE047]" />
+                      ) : (
+                        <Sun className="size-3.5 text-[#FDE047]" />
+                      )}
+                      <span className="truncate">{f.cond}</span>
+                    </div>
+                    <p className="font-medium text-[#A7E0B8]">
+                      {f.temp} • Hujan {f.rain}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </section>
 
@@ -97,9 +328,9 @@ export default function BerandaPage() {
         <div className="flex flex-col justify-between gap-3 lg:col-span-5">
           <Link
             href="/scan"
-            className="flex items-center gap-3 rounded-[20px] border border-[#C8E6D0] bg-white p-3.5 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-all hover:border-[#1E6B38] lg:flex-1 lg:p-5"
+            className="group flex items-center gap-3 rounded-[20px] border border-[#C8E6D0] bg-white p-3.5 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-all hover:-translate-y-0.5 hover:border-[#1E6B38] hover:shadow-md active:scale-[0.99] lg:flex-1 lg:p-5"
           >
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-[14px] bg-[#E6F4EA] text-[#1E6B38]">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-[14px] bg-[#E6F4EA] text-[#1E6B38] transition-transform group-hover:scale-105">
               <ScanLine className="size-[22px]" />
             </div>
             <div className="min-w-0 flex-1">
@@ -107,19 +338,19 @@ export default function BerandaPage() {
                 Deteksi Penyakit AI
               </p>
               <p className="text-[11px] text-[#546658]">
-                Scan daun untuk diagnosis instan
+                Upload atau scan daun untuk diagnosis instan
               </p>
             </div>
-            <span className="shrink-0 rounded-full bg-[#1E6B38] px-3.5 py-2 text-[12px] font-semibold text-white">
+            <span className="shrink-0 rounded-full bg-[#1E6B38] px-3.5 py-2 text-[12px] font-semibold text-white transition-colors group-hover:bg-[#143D22]">
               Scan
             </span>
           </Link>
 
           <Link
             href="/asisten"
-            className="flex items-center gap-3 rounded-[20px] border border-[#E2E8DF] bg-white p-3.5 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-all hover:border-[#C8E6D0] lg:flex-1 lg:p-5"
+            className="group flex items-center gap-3 rounded-[20px] border border-[#E2E8DF] bg-white p-3.5 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-all hover:-translate-y-0.5 hover:border-[#1E6B38] hover:shadow-md active:scale-[0.99] lg:flex-1 lg:p-5"
           >
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-[14px] bg-[#E6F4EA] text-[#1E6B38]">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-[14px] bg-[#E6F4EA] text-[#1E6B38] transition-transform group-hover:scale-105">
               <Bot className="size-[22px]" />
             </div>
             <div className="min-w-0 flex-1">
@@ -143,7 +374,7 @@ export default function BerandaPage() {
         <section className="space-y-3 lg:col-span-6">
           <div className="flex items-center justify-between">
             <h2 className="text-[15px] font-semibold text-[#162619]">
-              Monitoring Lahan
+              Monitoring Lahan ({lands.length})
             </h2>
             <Link
               href="/lahan"
@@ -154,65 +385,58 @@ export default function BerandaPage() {
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            {/* Blok A - Padi */}
-            <Link
-              href="/analisis"
-              className="flex flex-col gap-2.5 rounded-[18px] border border-[#E2E8DF] bg-white p-3.5 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-all hover:border-[#C8E6D0]"
-            >
-              <span className="w-fit rounded-full bg-[#E6F4EA] px-2 py-1 text-[10px] font-semibold text-[#1E6B38]">
-                Sehat 94%
-              </span>
-              <div>
-                <p className="text-[14px] font-semibold text-[#162619]">
-                  Blok A - Padi
-                </p>
-                <p className="text-[11px] text-[#546658]">Ciherang, 1.2 Ha</p>
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="text-[#546658]">Indeks Tumbuh</span>
-                  <span className="font-semibold text-[#162619]">71%</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8EEE5]">
-                  <div className="h-full w-[71%] rounded-full bg-[#2E9E53]" />
-                </div>
-              </div>
-              <p className="text-[10px] font-medium text-[#859689]">
-                Vegetatif (H-42)
-              </p>
-            </Link>
-
-            {/* Blok B - Cabai */}
-            <Link
-              href="/analisis"
-              className="flex flex-col gap-2.5 rounded-[18px] border border-[#E2E8DF] bg-white p-3.5 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-all hover:border-[#C8E6D0]"
-            >
-              <span className="w-fit rounded-full bg-[#FEF3C7] px-2 py-1 text-[10px] font-semibold text-[#B45309]">
-                Perlu Siram
-              </span>
-              <div>
-                <p className="text-[14px] font-semibold text-[#162619]">
-                  Blok B - Cabai
-                </p>
-                <p className="text-[11px] text-[#546658]">Rawit Merah, 0.6 Ha</p>
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="text-[#546658]">Indeks Tumbuh</span>
-                  <span className="font-semibold text-[#162619]">42%</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8EEE5]">
-                  <div className="h-full w-[42%] rounded-full bg-[#D97706]" />
-                </div>
-              </div>
-              <p className="text-[10px] font-medium text-[#859689]">
-                Berbunga (H-28)
-              </p>
-            </Link>
+            {lands.slice(0, 4).map((land) => {
+              const isWarning = land.statusTone === "warning";
+              return (
+                <Link
+                  key={land.id}
+                  href="/analisis"
+                  onClick={() => setActiveLandId(land.id)}
+                  className="flex flex-col gap-2.5 rounded-[18px] border border-[#E2E8DF] bg-white p-3.5 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-all hover:-translate-y-0.5 hover:border-[#1E6B38]/50 hover:shadow-md active:scale-[0.98]"
+                >
+                  <span
+                    className={`w-fit rounded-full px-2 py-1 text-[10px] font-semibold ${
+                      isWarning
+                        ? "bg-[#FEF3C7] text-[#B45309]"
+                        : "bg-[#E6F4EA] text-[#1E6B38]"
+                    }`}
+                  >
+                    {land.statusLabel}
+                  </span>
+                  <div>
+                    <p className="truncate text-[14px] font-semibold text-[#162619]">
+                      {land.name}
+                    </p>
+                    <p className="truncate text-[11px] text-[#546658]">
+                      {land.variety}, {land.area}
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-[#546658]">Indeks Tumbuh</span>
+                      <span className="font-semibold text-[#162619]">
+                        {land.growthIndex}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8EEE5]">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          isWarning ? "bg-[#D97706]" : "bg-[#2E9E53]"
+                        }`}
+                        style={{ width: `${land.growthIndex}%` }}
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10px] font-medium text-[#859689]">
+                    {land.phase}
+                  </p>
+                </Link>
+              );
+            })}
           </div>
         </section>
 
-        {/* Tugas Hari Ini */}
+        {/* Tugas Hari Ini (Interactive Quick Check) */}
         <section className="space-y-3 lg:col-span-6">
           <div className="flex items-center justify-between">
             <h2 className="text-[15px] font-semibold text-[#162619]">
@@ -222,51 +446,83 @@ export default function BerandaPage() {
               href="/jadwal"
               className="text-[12px] font-medium text-[#546658] hover:text-[#1E6B38]"
             >
-              2 tersisa
+              {remainingCount > 0 ? `${remainingCount} tersisa` : "Semua selesai!"}
             </Link>
           </div>
 
           <div className="space-y-2.5">
-            <Link
-              href="/jadwal"
-              className="flex items-center gap-3 rounded-[16px] border border-[#E2E8DF] bg-white p-3 transition-colors hover:border-[#C8E6D0]"
-            >
-              <div className="flex size-[38px] shrink-0 items-center justify-center rounded-[12px] bg-[#E0F2FE] text-[#0284C7]">
-                <Droplets className="size-[18px]" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-semibold text-[#162619]">
-                  Siram Lahan Blok B
-                </p>
-                <p className="truncate text-[11px] text-[#546658]">
-                  10:00 WIB, Agen AI deteksi 3 hari kering
-                </p>
-              </div>
-              <span className="shrink-0 rounded-full bg-[#FEF3C7] px-2 py-1 text-[10px] font-semibold text-[#B45309]">
-                Prioritas
-              </span>
-            </Link>
-
-            <Link
-              href="/jadwal"
-              className="flex items-center gap-3 rounded-[16px] border border-[#E2E8DF] bg-white p-3 transition-colors hover:border-[#C8E6D0]"
-            >
-              <div className="flex size-[38px] shrink-0 items-center justify-center rounded-[12px] bg-[#E6F4EA] text-[#1E6B38]">
-                <Leaf className="size-[18px]" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-semibold text-[#162619]">
-                  Pemupukan NPK Susulan
-                </p>
-                <p className="truncate text-[11px] text-[#546658]">
-                  15:30 WIB, Blok A Padi Ciherang
-                </p>
-              </div>
-              <span className="shrink-0 rounded-full bg-[#E6F4EA] px-2 py-1 text-[10px] font-semibold text-[#1E6B38]">
-                Terjadwal
-              </span>
-            </Link>
+            {todayTasks.map((task) => {
+              const isDone = task.status === "Selesai";
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => {
+                    const next = toggleScheduleStatus(task.id);
+                    showToast(
+                      next === "Selesai"
+                        ? `"${task.title}" selesai dikerjakan!`
+                        : `"${task.title}" dibuka kembali`,
+                      next === "Selesai" ? "success" : "info"
+                    );
+                  }}
+                  className={`flex w-full items-center gap-3 rounded-[16px] border bg-white p-3 text-left transition-all hover:border-[#C8E6D0] active:scale-[0.99] ${
+                    isDone ? "border-[#E2E8DF] opacity-75" : "border-[#E2E8DF]"
+                  }`}
+                >
+                  <div
+                    className={`flex size-[38px] shrink-0 items-center justify-center rounded-[12px] transition-colors ${
+                      isDone
+                        ? "bg-[#1E6B38] text-white"
+                        : task.activityType === "Penyiraman"
+                        ? "bg-[#E0F2FE] text-[#0284C7]"
+                        : "bg-[#E6F4EA] text-[#1E6B38]"
+                    }`}
+                  >
+                    {isDone ? (
+                      <Check className="size-[18px]" strokeWidth={2.5} />
+                    ) : task.activityType === "Penyiraman" ? (
+                      <Droplets className="size-[18px]" />
+                    ) : (
+                      <Leaf className="size-[18px]" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className={`truncate text-[13px] font-semibold ${
+                        isDone
+                          ? "text-[#546658] line-through"
+                          : "text-[#162619]"
+                      }`}
+                    >
+                      {task.title}
+                    </p>
+                    <p className="truncate text-[11px] text-[#546658]">
+                      {task.subtitle}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+                      isDone
+                        ? "bg-[#E6F4EA] text-[#1E6B38]"
+                        : task.status === "Berjalan"
+                        ? "bg-[#FEF3C7] text-[#B45309]"
+                        : "bg-[#E6F4EA] text-[#1E6B38]"
+                    }`}
+                  >
+                    {isDone
+                      ? "Selesai"
+                      : task.status === "Berjalan"
+                      ? "Prioritas"
+                      : "Terjadwal"}
+                  </span>
+                </button>
+              );
+            })}
           </div>
+          <p className="text-[11px] text-[#859689]">
+            Tips: Klik kartu tugas di atas untuk menandai selesai secara langsung.
+          </p>
         </section>
       </div>
     </div>
