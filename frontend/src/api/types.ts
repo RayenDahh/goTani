@@ -133,7 +133,12 @@ export type JenisAktivitasApi =
   | "panen"
   | "lainnya";
 
-export type SumberJadwalApi = "fase_tanam" | "diagnosa_ai" | "asisten_ai" | "manual";
+export type SumberJadwalApi =
+  | "fase_tanam"
+  | "diagnosa_ai"
+  | "asisten_chat"
+  | "asisten_ai"
+  | "manual";
 export type PrioritasApi = "rendah" | "sedang" | "tinggi";
 
 export interface JadwalApi {
@@ -317,14 +322,35 @@ export interface AsistenChatRequestApi {
   image_url?: string | null;
 }
 
-export interface AksiDisarankanApi {
-  tipe: "buat_jadwal";
-  data: {
-    tanggal: string;
-    aktivitas: string;
-    jenis_aktivitas: string;
-    prioritas: PrioritasApi;
-  };
+export type AksiDisarankanApi =
+  | {
+      tipe: "buat_jadwal";
+      data: {
+        tanggal: string;
+        aktivitas: string;
+        jenis_aktivitas: string;
+        prioritas: PrioritasApi;
+        alasan?: string | null;
+      };
+    }
+  | {
+      tipe: "ubah_jadwal";
+      data: {
+        jadwal_id: string;
+        tanggal_lama: string | null;
+        tanggal_baru: string;
+        aktivitas: string;
+        prioritas: PrioritasApi;
+        alasan: string | null;
+      };
+    };
+
+export interface OptimasiJadwalResponseApi {
+  ringkasan: string;
+  konflik_terdeteksi: string[];
+  aksi_disarankan: AksiDisarankanApi[];
+  jejak_tool: JejakToolApi[];
+  disclaimer: string;
 }
 
 export interface AsistenChatResponseApi {

@@ -5,6 +5,7 @@ import {
     type AuthenticatedRequest
 } from "../middleware/requireAuth.js";
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
+import { parseAgentActions } from "../lib/agentActions.js";
 import { parseToolTrace } from "../lib/toolTrace.js";
 import { extractOwnedPadiImagePath } from "../lib/ownedPadiImage.js";
 
@@ -13,16 +14,6 @@ const MAX_MESSAGE_LENGTH = 4_000;
 const MAX_HISTORY_MESSAGES = 20;
 const DISCLAIMER =
     "Jawaban ini bantuan AI dan bukan pengganti penyuluh.";
-
-const PRIORITAS = ["rendah", "sedang", "tinggi"] as const;
-const JENIS_AKTIVITAS = [
-    "pemupukan",
-    "pengairan",
-    "pengendalian_opt",
-    "pemantauan",
-    "panen",
-    "lainnya"
-] as const;
 
 interface LahanRow {
     id: string;
@@ -35,16 +26,6 @@ interface LahanRow {
     tanggal_mulai_tanam: string;
     fase_tanam: string | null;
     archived_at: string | null;
-}
-
-interface ChatAction {
-    tipe: "buat_jadwal";
-    data: {
-        tanggal: string;
-        aktivitas: string;
-        jenis_aktivitas: string;
-        prioritas: (typeof PRIORITAS)[number];
-    };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -61,13 +42,6 @@ function isUuid(value: unknown): value is string {
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
             .test(value)
     );
-}
-
-function isOneOf<T extends readonly string[]>(
-    values: T,
-    value: unknown
-): value is T[number] {
-    return typeof value === "string" && values.includes(value as T[number]);
 }
 
 function sendError(
@@ -117,61 +91,6 @@ function calculateUsiaHst(tanggalMulaiTanam: string): number | null {
     }
 
     return Math.floor((todayTime - startTime) / 86_400_000);
-}
-
-function isValidDate(value: unknown): value is string {
-    if (
-        typeof value !== "string" ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(value)
-    ) {
-        return false;
-    }
-
-    const date = new Date(`${value}T00:00:00.000Z`);
-    return (
-        Number.isFinite(date.getTime()) &&
-        date.toISOString().slice(0, 10) === value
-    );
-}
-
-function parseActions(value: unknown): ChatAction[] | null {
-    if (!Array.isArray(value)) return null;
-
-    const actions: ChatAction[] = [];
-
-    for (const item of value) {
-        if (
-            !isRecord(item) ||
-            item.tipe !== "buat_jadwal" ||
-            !isRecord(item.data)
-        ) {
-            return null;
-        }
-
-        const { tanggal, aktivitas, jenis_aktivitas, prioritas } = item.data;
-
-        if (
-            !isValidDate(tanggal) ||
-            typeof aktivitas !== "string" ||
-            !aktivitas.trim() ||
-            !isOneOf(JENIS_AKTIVITAS, jenis_aktivitas) ||
-            !isOneOf(PRIORITAS, prioritas)
-        ) {
-            return null;
-        }
-
-        actions.push({
-            tipe: "buat_jadwal",
-            data: {
-                tanggal,
-                aktivitas: aktivitas.trim(),
-                jenis_aktivitas,
-                prioritas
-            }
-        });
-    }
-
-    return actions;
 }
 
 async function getConversationMessages(
@@ -617,7 +536,7 @@ router.post(
                 : null;
         const actions =
             isRecord(balasan)
-                ? parseActions(balasan.aksi_disarankan)
+                ? parseAgentActions(balasan.aksi_disarankan)
                 : null;
         const confidence =
             isRecord(balasan) && typeof balasan.tingkat_keyakinan === "number"

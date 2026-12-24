@@ -198,6 +198,18 @@ const toolsDeclaration = [
     }
   },
   {
+    name: "ambil_jadwal_lahan",
+    description: "Mengambil daftar jadwal perawatan mendatang yang belum selesai pada lahan petani (beserta jadwal_id dan tanggal) untuk mengecek bentrok cuaca atau menyusun reschedule.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        lahan_id: { type: Type.STRING, description: "UUID lahan petani" },
+        limit: { type: Type.INTEGER, description: "Maksimal jumlah jadwal (default 15)" }
+      },
+      required: ["lahan_id"]
+    }
+  },
+  {
     name: "usulkan_jadwal",
     description: "Menyusun usulan jadwal terstruktur. TIDAK menyimpan ke database.",
     parameters: {
@@ -346,6 +358,32 @@ async function eksekusiAmbilRiwayatLahan({ lahan_id, limit = 5 }, authorization)
   };
 }
 
+async function eksekusiAmbilJadwalLahan({ lahan_id, limit = 15 }, authorization) {
+  try {
+    const res = await fetch(
+      `${BACKEND_INTERNAL_URL}/internal/v1/lahan/${encodeURIComponent(lahan_id)}/jadwal?limit=${limit}`,
+      {
+        headers: {
+          "X-Internal-Key": INTERNAL_API_KEY,
+          "Authorization": authorization
+        },
+        signal: AbortSignal.timeout(10_000)
+      }
+    );
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.data) return json.data;
+    }
+  } catch (_) {
+    // Fallback jika backend internal tidak merespons
+  }
+
+  return {
+    tanggal_hari_ini: getTodayJakarta(),
+    jadwal: []
+  };
+}
+
 function eksekusiUsulkanJadwal({ judul_tugas, tanggal_disarankan, prioritas }) {
   return {
     judul_tugas,
@@ -424,6 +462,20 @@ function buildToolTraceEntry(name, args = {}, output = {}, durasiMs = 0, bahasa 
       ringkasan: isEn
         ? `Loaded ${diagCount} diagnosis record(s) & ${actCount} activity log(s)`
         : `Memuat ${diagCount} riwayat diagnosa & ${actCount} catatan aktivitas lahan`,
+      sumber: "Supabase"
+    };
+  }
+
+  if (name === "ambil_jadwal_lahan") {
+    const jadwalCount = Array.isArray(output?.jadwal) ? output.jadwal.length : 0;
+    return {
+      tool: "ambil_jadwal_lahan",
+      label: isEn ? "Fetch Upcoming Schedules" : "Ambil Jadwal Lahan Aktif",
+      status: "ok",
+      durasi_ms: safeDuration,
+      ringkasan: isEn
+        ? `Found ${jadwalCount} upcoming uncompleted schedule(s)`
+        : `Ditemukan ${jadwalCount} jadwal perawatan mendatang yang belum selesai`,
       sumber: "Supabase"
     };
   }
@@ -616,6 +668,7 @@ ATURAN WAJIB:
         if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
         else if (name === "cari_pengetahuan") output = await eksekusiCariPengetahuan(args);
         else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
+        else if (name === "ambil_jadwal_lahan") output = await eksekusiAmbilJadwalLahan(args, req.get("Authorization"));
         else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
 
         jejakTool.push(
@@ -837,8 +890,8 @@ ATURAN WAJIB:
 1. Jika pertanyaan berkaitan dengan cuaca/pemupukan/penyemprotan, panggil tool 'cek_cuaca'.
 2. Jika hasil tool 'cek_cuaca' memiliki tersedia = false, jangan mengarang data cuaca. Beri tahu petani bahwa data cuaca BMKG sedang tidak tersedia.
 3. Jika curah_hujan_mm dari BMKG bernilai null, jangan menebak atau menyebut angka curah hujan.
-4. Jika relevan dengan riwayat sawah, panggil 'ambil_riwayat_lahan'.
-5. Jika menyarankan penundaan atau penjadwalan kegiatan (misal pemupukan/pemantauan), panggil 'usulkan_jadwal' dan isi array 'aksi_disarankan' dengan tipe 'buat_jadwal'. Jika tidak perlu jadwal baru, kosongkan array 'aksi_disarankan' ([]).
+4. Jika relevan dengan riwayat sawah, panggil 'ambil_riwayat_lahan'. Jika pertanyaan berkaitan dengan jadwal yang sudah ada, reschedule, atau bentrok cuaca, panggil 'ambil_jadwal_lahan'.
+5. Jika menyarankan jadwal baru, tambahkan item bertipe 'buat_jadwal' pada 'aksi_disarankan'. Jika menyarankan memindahkan tanggal jadwal eksisting (yang punya jadwal_id dari 'ambil_jadwal_lahan'), tambahkan item bertipe 'ubah_jadwal' pada 'aksi_disarankan' dengan jadwal_id, tanggal_lama, tanggal_baru (YYYY-MM-DD), aktivitas, prioritas, dan alasan. Kamu boleh mengusulkan lebih dari 1 aksi jika memang diperlukan. Jika tidak perlu perubahan jadwal, kosongkan array 'aksi_disarankan' ([]).
 6. JANGAN PERNAH menyebut dosis pestisida/bahan kimia.
 7. Untuk pertanyaan tentang penyakit, hama, pemupukan, fase tanam, atau budidaya padi Kuningan, panggil tool 'cari_pengetahuan' terlebih dahulu agar jawaban merujuk pada basis pengetahuan PHT (sebutkan sumber singkatnya jika relevan).`;
 
@@ -884,6 +937,7 @@ ATURAN WAJIB:
         if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
         else if (name === "cari_pengetahuan") output = await eksekusiCariPengetahuan(args);
         else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
+        else if (name === "ambil_jadwal_lahan") output = await eksekusiAmbilJadwalLahan(args, req.get("Authorization"));
         else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
 
         jejakTool.push(
@@ -923,19 +977,24 @@ ATURAN WAJIB:
                   items: {
                     type: Type.OBJECT,
                     properties: {
-                      tipe: { type: Type.STRING, enum: ["buat_jadwal"] },
+                      tipe: { type: Type.STRING, enum: ["buat_jadwal", "ubah_jadwal"] },
                       data: {
                         type: Type.OBJECT,
                         properties: {
-                          tanggal: { type: Type.STRING },
+                          jadwal_id: { type: Type.STRING, nullable: true, description: "Wajib untuk tipe ubah_jadwal (UUID dari ambil_jadwal_lahan)" },
+                          tanggal_lama: { type: Type.STRING, nullable: true, description: "Format YYYY-MM-DD (untuk ubah_jadwal)" },
+                          tanggal_baru: { type: Type.STRING, nullable: true, description: "Format YYYY-MM-DD (wajib untuk ubah_jadwal)" },
+                          tanggal: { type: Type.STRING, nullable: true, description: "Format YYYY-MM-DD (wajib untuk buat_jadwal)" },
                           aktivitas: { type: Type.STRING },
                           jenis_aktivitas: {
                             type: Type.STRING,
-                            enum: ["pemupukan", "pengairan", "pengendalian_opt", "pemantauan", "panen", "lainnya"]
+                            nullable: true,
+                            enum: ["tanam", "pemupukan", "penyemprotan", "pengairan", "penyiangan", "pengendalian_opt", "pemantauan", "panen", "lainnya"]
                           },
-                          prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] }
+                          prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] },
+                          alasan: { type: Type.STRING, nullable: true }
                         },
-                        required: ["tanggal", "aktivitas", "jenis_aktivitas", "prioritas"]
+                        required: ["aktivitas", "prioritas"]
                       }
                     },
                     required: ["tipe", "data"]
@@ -988,6 +1047,220 @@ ATURAN WAJIB:
 
 app.get("/health", (req, res) => {
   res.json({ status: "ok", service: "goTani-ai-agent", mode: AGENT_MODE, model: MODEL_NAME });
+});
+
+// ==========================================
+// 6. ENDPOINT 3: POST /agent/optimasi-jadwal (Proactive Agent)
+// Mengamati jadwal lahan, prakiraan BMKG 3 hari, riwayat, & RAG PHT,
+// lalu menyusun rencana reschedule (ubah_jadwal) & aksi proaktif (buat_jadwal).
+// ==========================================
+app.post("/agent/optimasi-jadwal", requireAgentAccess, async (req, res) => {
+  const jejakTool = [];
+  const startedAt = Date.now();
+  try {
+    const { konteks_lahan = {} } = req.body;
+    const bahasa = konteks_lahan.bahasa === "en" ? "en" : "id";
+    const today = getTodayJakarta();
+
+    if (AGENT_MODE === "mock") {
+      return res.json({
+        status: "success",
+        data: {
+          ringkasan:
+            bahasa === "en"
+              ? "Detected potential rain over the next 3 days. Recommended proactive field drainage and fungal monitoring."
+              : "Terdeteksi kelembapan tinggi dan potensi hujan dalam 3 hari ke depan. Disarankan pengecekan saluran drainase dan pemantauan penyakit jamur.",
+          konflik_terdeteksi: [
+            "Kelembapan udara tinggi meningkatkan risiko blas dan kresek pada fase vegetatif."
+          ],
+          aksi_disarankan: [
+            {
+              tipe: "buat_jadwal",
+              data: {
+                tanggal: today,
+                aktivitas: "Cek saluran drainase & pantau bercak daun pasca hujan",
+                jenis_aktivitas: "pemantauan",
+                prioritas: "tinggi",
+                alasan: "Antisipasi kelembapan tinggi sesuai prakiraan BMKG."
+              }
+            }
+          ],
+          jejak_tool: [
+            {
+              tool: "ambil_jadwal_lahan",
+              label: "Ambil Jadwal Lahan Aktif",
+              status: "ok",
+              durasi_ms: 10,
+              ringkasan: "Memuat daftar jadwal lahan (Mock)",
+              sumber: "Supabase"
+            },
+            {
+              tool: "cek_cuaca",
+              label: "Cek Cuaca BMKG",
+              status: "ok",
+              durasi_ms: 12,
+              ringkasan: `${konteks_lahan.lokasi_nama || "Kuningan"}: Hujan Ringan (Mock)`,
+              sumber: `BMKG (${konteks_lahan.kode_adm4 || "32.08.09.1002"})`
+            }
+          ]
+        }
+      });
+    }
+
+    const promptOptimasi = `Kamu adalah Agen AI Proaktif Optimasi Jadwal GoTani untuk budidaya padi.
+Tugasmu: melakukan audit otonom terhadap jadwal perawatan lahan petani berdasarkan cuaca BMKG 3 hari ke depan, riwayat lahan, dan pedoman PHT (RAG).
+
+Konteks lahan:
+- Lahan ID: ${konteks_lahan.lahan_id || "-"}
+- Nama lahan: ${konteks_lahan.nama_lahan || "Lahan Padi"}
+- Komoditas: ${konteks_lahan.komoditas || "padi"} (${konteks_lahan.varietas || "-"})
+- Fase tanam: ${konteks_lahan.fase_tanam || "-"} (${konteks_lahan.usia_hst ?? "-"} HST)
+- Lokasi: ${konteks_lahan.lokasi_nama || "Kuningan"} (Kode ADM4: ${konteks_lahan.kode_adm4 || "32.08.09.1002"})
+- Tanggal hari ini (WIB): ${today}
+- Bahasa output: ${bahasa}
+
+LANGKAH WAJIB (panggil tools ini secara aktif):
+1. Panggil 'ambil_jadwal_lahan' dengan lahan_id tersebut untuk melihat seluruh jadwal mendatang yang belum selesai beserta jadwal_id-nya.
+2. Panggil 'cek_cuaca' dengan kode_adm4 lahan tersebut (hari: 3) untuk mendapatkan cuaca saat ini & prakiraan 3 hari BMKG.
+3. Panggil 'ambil_riwayat_lahan' dengan lahan_id tersebut untuk memeriksa riwayat diagnosa penyakit/hama terakhir.
+4. Panggil 'cari_pengetahuan' untuk mengambil aturan cuaca/pemupukan/PHT yang relevan dari basis pengetahuan.
+
+ATURAN PERENCANAAN:
+- Jika ada jadwal eksisting bertipe pemupukan atau penyemprotan yang jatuh pada tanggal dengan prakiraan hujan/petir, USULKAN aksi 'ubah_jadwal' menggunakan jadwal_id eksisting (wajib sama persis dengan hasil ambil_jadwal_lahan!), tanggal_lama, tanggal_baru (geser ke tanggal yang lebih aman dalam 1-4 hari ke depan, format YYYY-MM-DD), aktivitas, prioritas, dan alasan jelas.
+- Jika kelembapan >= 85%, ada riwayat penyakit aktif, atau belum ada jadwal pemantauan dalam 3 hari ke depan, USULKAN aksi 'buat_jadwal' proaktif (misal pemantauan gejala jamur/drainase) pada tanggal >= ${today}.
+- Jika tidak ada konflik jadwal, tetap tulis ringkasan yang jelas dan jujur berdasarkan data BMKG & jadwal nyata, serta usulkan maksimal 1-2 aksi proaktif yang paling bermanfaat (atau kosongkan jika sudah optimal).
+- JANGAN mengarang jadwal_id atau data cuaca. JANGAN pernah menyebut dosis pestisida kimia.`;
+
+    let contents = [{ role: "user", parts: [{ text: promptOptimasi }] }];
+
+    for (let i = 0; i < 4; i++) {
+      const response = await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents,
+        config: {
+          tools: [{ functionDeclarations: toolsDeclaration }]
+        }
+      });
+
+      const candidate = response.candidates?.[0];
+      const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
+
+      if (!functionCalls || functionCalls.length === 0) break;
+
+      contents.push(candidate.content);
+      const toolResponses = [];
+
+      for (const part of functionCalls) {
+        const { name, args } = part.functionCall;
+        const t0 = Date.now();
+        let output = {};
+
+        if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
+        else if (name === "cari_pengetahuan") output = await eksekusiCariPengetahuan(args);
+        else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
+        else if (name === "ambil_jadwal_lahan") output = await eksekusiAmbilJadwalLahan(args, req.get("Authorization"));
+        else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
+
+        jejakTool.push(
+          buildToolTraceEntry(name, args, output, Date.now() - t0, bahasa)
+        );
+
+        toolResponses.push({
+          functionResponse: { name, response: output }
+        });
+      }
+
+      contents.push({ role: "user", parts: toolResponses });
+    }
+
+    const finalPlan = await ai.models.generateContent({
+      model: MODEL_NAME,
+      contents: [
+        ...contents,
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Susun hasil akhir optimasi jadwal dalam JSON sesuai skema menggunakan bahasa: ${bahasa}. Pastikan semua tanggal berformat YYYY-MM-DD dan >= ${today}.`
+            }
+          ]
+        }
+      ],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            ringkasan: { type: Type.STRING },
+            konflik_terdeteksi: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING }
+            },
+            aksi_disarankan: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  tipe: { type: Type.STRING, enum: ["buat_jadwal", "ubah_jadwal"] },
+                  data: {
+                    type: Type.OBJECT,
+                    properties: {
+                      jadwal_id: { type: Type.STRING, nullable: true },
+                      tanggal_lama: { type: Type.STRING, nullable: true },
+                      tanggal_baru: { type: Type.STRING, nullable: true },
+                      tanggal: { type: Type.STRING, nullable: true },
+                      aktivitas: { type: Type.STRING },
+                      jenis_aktivitas: {
+                        type: Type.STRING,
+                        nullable: true,
+                        enum: ["tanam", "pemupukan", "penyemprotan", "pengairan", "penyiangan", "pengendalian_opt", "pemantauan", "panen", "lainnya"]
+                      },
+                      prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] },
+                      alasan: { type: Type.STRING, nullable: true }
+                    },
+                    required: ["aktivitas", "prioritas"]
+                  }
+                },
+                required: ["tipe", "data"]
+              }
+            }
+          },
+          required: ["ringkasan", "konflik_terdeteksi", "aksi_disarankan"]
+        }
+      }
+    });
+
+    const parsed = JSON.parse(finalPlan.text);
+
+    if (jejakTool.length === 0) {
+      jejakTool.push({
+        tool: "analisis_konteks",
+        label: bahasa === "en" ? "Evaluate Field Schedule Context" : "Analisis Konteks Jadwal Lahan",
+        status: "ok",
+        durasi_ms: Date.now() - startedAt,
+        ringkasan: "Evaluasi jadwal & kondisi lahan selesai",
+        sumber: `Gemini (${MODEL_NAME})`
+      });
+    }
+
+    return res.json({
+      status: "success",
+      data: {
+        ...parsed,
+        jejak_tool: jejakTool
+      }
+    });
+  } catch (error) {
+    console.error("Error /agent/optimasi-jadwal:", error);
+    return res.status(500).json({
+      status: "error",
+      error: {
+        code: "AI_UNAVAILABLE",
+        message: "Agen optimasi jadwal sedang sibuk. Coba lagi sebentar.",
+        detail: error.message
+      }
+    });
+  }
 });
 
 app.listen(PORT, () => {
