@@ -6,6 +6,7 @@ import {
 } from "../middleware/requireAuth.js";
 
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
+import { parseToolTrace } from "../lib/toolTrace.js";
 import { extractOwnedPadiImagePath } from "../lib/ownedPadiImage.js";
 
 const router = Router();
@@ -707,6 +708,8 @@ router.post(
                 );
             }
 
+            const jejakTool = parseToolTrace(agentData.jejak_tool);
+
             // 9. Simpan hasil diagnosis hanya melalui backend tepercaya.
             const disclaimer = getDisclaimer(bahasa);
 
@@ -770,6 +773,7 @@ router.post(
                     analisis_cuaca: analisisCuaca,
                     rekomendasi_pht: rekomendasiPht,
                     saran_jadwal_baru: saranJadwal,
+                    jejak_tool: jejakTool,
                     disclaimer
                 }
             });

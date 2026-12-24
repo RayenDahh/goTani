@@ -2,12 +2,22 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Loader2, Paperclip, Plus, Send, Sparkles } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Loader2,
+  Paperclip,
+  Plus,
+  Send,
+  Sparkles,
+  Wrench,
+} from "lucide-react";
 import {
   getLatestAsistenChat,
   isUuid,
   sendAsistenChat,
   type AsistenChatHistoryMessageApi,
+  type JejakToolApi,
 } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
@@ -15,8 +25,12 @@ import { useGoTani } from "@/context/GoTaniContext";
 import { getUiText } from "@/lib/i18n";
 
 interface ToolStep {
+  tool?: string;
   title: string;
   desc: string;
+  sumber?: string | null;
+  durasiMs?: number;
+  status?: "ok" | "fallback" | "error";
   done: boolean;
 }
 
@@ -63,6 +77,29 @@ function isScheduleSuggestion(
   );
 }
 
+function parseStoredToolTrace(value: unknown): ToolStep[] {
+  if (!Array.isArray(value)) return [];
+  const steps: ToolStep[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const item = raw as Partial<JejakToolApi>;
+    if (typeof item.tool !== "string" || !item.tool) continue;
+    steps.push({
+      tool: item.tool,
+      title: item.label || item.tool,
+      desc: item.ringkasan || `Tool ${item.tool} selesai dijalankan.`,
+      sumber: item.sumber ?? null,
+      durasiMs: typeof item.durasi_ms === "number" ? item.durasi_ms : undefined,
+      status:
+        item.status === "fallback" || item.status === "error"
+          ? item.status
+          : "ok",
+      done: true,
+    });
+  }
+  return steps;
+}
+
 function mapStoredMessages(
   messages: AsistenChatHistoryMessageApi[],
   activeLand: { id: string; name: string } | undefined
@@ -84,6 +121,10 @@ function mapStoredMessages(
     const turn = turns[turns.length - 1];
     if (!turn || turn.replyText) continue;
     turn.replyText = message.teks;
+    const storedSteps = parseStoredToolTrace(message.metadata.jejak_tool);
+    if (storedSteps.length > 0) {
+      turn.steps = storedSteps;
+    }
 
     const suggestions = message.metadata.aksi_disarankan;
     const firstSuggestion = Array.isArray(suggestions)
@@ -271,6 +312,26 @@ export default function AsistenPage() {
           }
         : undefined;
 
+      const traceSteps: ToolStep[] =
+        res.jejak_tool && res.jejak_tool.length > 0
+          ? res.jejak_tool.map((item) => ({
+              tool: item.tool,
+              title: item.label || item.tool,
+              desc: item.ringkasan,
+              sumber: item.sumber,
+              durasiMs: item.durasi_ms,
+              status: item.status,
+              done: true,
+            }))
+          : [
+              {
+                title: "Agen AI GoTani Selesai Menganalisis",
+                desc: res.disclaimer,
+                status: "ok",
+                done: true,
+              },
+            ];
+
       setTurns((prev) =>
         prev.map((turn) =>
           turn.id === id
@@ -278,13 +339,7 @@ export default function AsistenPage() {
                 ...turn,
                 thinking: false,
                 duration: `${elapsed} dtk`,
-                steps: [
-                  {
-                    title: "Agen AI GoTani Selesai Menganalisis",
-                    desc: res.disclaimer,
-                    done: true,
-                  },
-                ],
+                steps: traceSteps,
                 replyText: res.balasan.teks,
                 action: proposedAction,
               }
@@ -450,14 +505,14 @@ export default function AsistenPage() {
 
               {/* Agentic Reasoning Card */}
               <section className="space-y-2.5 rounded-[20px] border border-[#C8E6D0] bg-white p-3.5 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] sm:p-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <Sparkles className="size-4 text-[#1E6B38]" />
                     <span className="text-[12px] font-semibold text-[#143D22]">
                       {turn.thinking
-                        ? "Agen GoTani sedang menganalisis..."
+                        ? "Agen GoTani sedang memanggil tools & menganalisis..."
                         : turn.steps.length > 0
-                          ? "Agen GoTani selesai menganalisis"
+                          ? `Jejak Eksekusi Agen AI (${turn.steps.length} langkah)`
                           : "Percakapan tersimpan"}
                     </span>
                   </div>
@@ -468,38 +523,67 @@ export default function AsistenPage() {
 
                 {turn.steps.length > 0 && (
                   <div className="space-y-2">
-                    {turn.steps.map((step) => (
-                      <div
-                        key={step.title}
-                        className={`flex items-center gap-2.5 rounded-[12px] border px-2.5 py-2 transition-colors ${
-                          step.done
-                            ? "border-[#E2E8DF] bg-[#F6F8F4]"
-                            : "border-[#C8E6D0] bg-[#E6F4EA]/40"
-                        }`}
-                      >
-                        <span
-                          className={`flex size-[22px] shrink-0 items-center justify-center rounded-full ${
-                            step.done
-                              ? "bg-[#1E6B38] text-white"
-                              : "bg-[#E6F4EA] text-[#1E6B38]"
+                    {turn.steps.map((step, stepIdx) => {
+                      const isFallback = step.status === "fallback" || step.status === "error";
+                      return (
+                        <div
+                          key={`${step.tool ?? step.title}-${stepIdx}`}
+                          className={`flex items-start gap-2.5 rounded-[12px] border px-2.5 py-2 transition-colors ${
+                            !step.done
+                              ? "border-[#C8E6D0] bg-[#E6F4EA]/40"
+                              : isFallback
+                                ? "border-[#FCD34D] bg-[#FEF3C7]/45"
+                                : "border-[#E2E8DF] bg-[#F6F8F4]"
                           }`}
                         >
-                          {step.done ? (
-                            <Check className="size-3" strokeWidth={3} />
-                          ) : (
-                            <Loader2 className="size-3 animate-spin" />
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-[12px] font-semibold text-[#162619]">
-                            {step.title}
-                          </p>
-                          <p className="text-[11px] text-[#546658]">
-                            {step.desc}
-                          </p>
+                          <span
+                            className={`mt-0.5 flex size-[22px] shrink-0 items-center justify-center rounded-full ${
+                              !step.done
+                                ? "bg-[#E6F4EA] text-[#1E6B38]"
+                                : isFallback
+                                  ? "bg-[#D97706] text-white"
+                                  : "bg-[#1E6B38] text-white"
+                            }`}
+                          >
+                            {!step.done ? (
+                              <Loader2 className="size-3 animate-spin" />
+                            ) : isFallback ? (
+                              <AlertTriangle className="size-3" />
+                            ) : (
+                              <Check className="size-3" strokeWidth={3} />
+                            )}
+                          </span>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="text-[12px] font-semibold text-[#162619]">
+                                  {step.title}
+                                </p>
+                                {step.tool && (
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[#1E6B38] ring-1 ring-[#C8E6D0]">
+                                    <Wrench className="size-2.5" />
+                                    {step.tool}
+                                  </span>
+                                )}
+                              </div>
+                              {step.durasiMs !== undefined && (
+                                <span className="font-mono text-[10px] font-medium text-[#546658]">
+                                  {step.durasiMs} ms
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] leading-4 text-[#546658]">
+                              {step.desc}
+                            </p>
+                            {step.sumber && (
+                              <p className="text-[10px] font-medium text-[#1E6B38]">
+                                Sumber: {step.sumber}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 

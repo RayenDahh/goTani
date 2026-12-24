@@ -302,6 +302,91 @@ function eksekusiUsulkanJadwal({ judul_tugas, tanggal_disarankan, prioritas }) {
   };
 }
 
+function buildToolTraceEntry(name, args = {}, output = {}, durasiMs = 0, bahasa = "id") {
+  const isEn = bahasa === "en";
+  const safeDuration = Math.max(0, Math.round(durasiMs));
+
+  if (name === "cek_cuaca") {
+    if (output?.tersedia === false) {
+      return {
+        tool: "cek_cuaca",
+        label: isEn ? "Check BMKG Weather" : "Cek Cuaca BMKG",
+        status: "fallback",
+        durasi_ms: safeDuration,
+        ringkasan: output.alasan || (isEn ? "BMKG weather unavailable" : "Data cuaca BMKG tidak tersedia"),
+        sumber: `BMKG (${args.kode_adm4 || "-"})`
+      };
+    }
+
+    const saatIni = output?.saat_ini;
+    const lokasi = output?.lokasi || args.kode_adm4 || "Kuningan";
+    const rainText =
+      saatIni?.curah_hujan_mm !== null && saatIni?.curah_hujan_mm !== undefined
+        ? `, hujan ${saatIni.curah_hujan_mm} mm`
+        : "";
+    return {
+      tool: "cek_cuaca",
+      label: isEn ? "Check BMKG Weather" : "Cek Cuaca BMKG",
+      status: "ok",
+      durasi_ms: safeDuration,
+      ringkasan: saatIni
+        ? `${lokasi}: ${saatIni.kondisi}, ${saatIni.suhu_celcius}°C, kelembapan ${saatIni.kelembapan_persen}%${rainText}`
+        : `Prakiraan cuaca ${lokasi} berhasil dimuat`,
+      sumber: `BMKG (${args.kode_adm4 || "32.08.09.1002"})`
+    };
+  }
+
+  if (name === "cari_pengetahuan") {
+    const hasil = Array.isArray(output?.hasil) ? output.hasil : [];
+    const top = hasil[0];
+    return {
+      tool: "cari_pengetahuan",
+      label: isEn ? "Search PHT Knowledge Base" : "Cari Pengetahuan PHT (RAG)",
+      status: "ok",
+      durasi_ms: safeDuration,
+      ringkasan: top
+        ? `${top.judul} (${hasil.length} rujukan PHT)`
+        : `Pencarian panduan PHT untuk "${args.opt_id || args.query || "padi"}"`,
+      sumber: top?.sumber || "Pedoman PHT Kementan"
+    };
+  }
+
+  if (name === "ambil_riwayat_lahan") {
+    const diagCount = Array.isArray(output?.riwayat_diagnosa) ? output.riwayat_diagnosa.length : 0;
+    const actCount = Array.isArray(output?.aktivitas_terakhir) ? output.aktivitas_terakhir.length : 0;
+    return {
+      tool: "ambil_riwayat_lahan",
+      label: isEn ? "Fetch Field History" : "Ambil Riwayat Lahan",
+      status: "ok",
+      durasi_ms: safeDuration,
+      ringkasan: isEn
+        ? `Loaded ${diagCount} diagnosis record(s) & ${actCount} activity log(s)`
+        : `Memuat ${diagCount} riwayat diagnosa & ${actCount} catatan aktivitas lahan`,
+      sumber: "Supabase"
+    };
+  }
+
+  if (name === "usulkan_jadwal") {
+    return {
+      tool: "usulkan_jadwal",
+      label: isEn ? "Draft Schedule Proposal (HITL)" : "Susun Usulan Jadwal (HITL)",
+      status: "ok",
+      durasi_ms: safeDuration,
+      ringkasan: `${args.judul_tugas || "Tugas perawatan"} (${args.tanggal_disarankan || "-"}, prioritas ${args.prioritas || "sedang"}) — menunggu persetujuan petani`,
+      sumber: "Human-in-the-Loop"
+    };
+  }
+
+  return {
+    tool: name,
+    label: name,
+    status: "ok",
+    durasi_ms: safeDuration,
+    ringkasan: `Tool ${name} selesai dijalankan`,
+    sumber: null
+  };
+}
+
 // Helper mengambil gambar dari URL ke format inlineData Gemini
 async function fetchImageAsPart(imageUrl) {
   const response = await fetch(imageUrl, {
@@ -383,9 +468,30 @@ app.post("/agent/diagnosa", requireAgentAccess, async (req, res) => {
             prioritas: "tinggi"
           },
           jejak_tool: [
-            { tool: "deteksi_gambar", status: "ok", durasi_ms: 12 },
-            { tool: "cek_cuaca", status: "ok", durasi_ms: 5 },
-            { tool: "cari_pengetahuan", status: "ok", durasi_ms: 3 }
+            {
+              tool: "deteksi_gambar",
+              label: bahasa === "en" ? "Leaf Vision Analysis" : "Deteksi Visual Daun (AI Vision)",
+              status: "ok",
+              durasi_ms: 12,
+              ringkasan: bahasa === "en" ? "Detected Bacterial Leaf Blight (89% confidence)" : "Terdeteksi Hawar Daun Bakteri (keyakinan 89%)",
+              sumber: "AI Vision (Mock)"
+            },
+            {
+              tool: "cek_cuaca",
+              label: bahasa === "en" ? "Check BMKG Weather" : "Cek Cuaca BMKG",
+              status: "ok",
+              durasi_ms: 5,
+              ringkasan: `${konteks_lahan.lokasi_nama || "Kuningan"}: Hujan Ringan, 25°C, kelembapan 86%`,
+              sumber: `BMKG (${konteks_lahan.kode_adm4 || "32.08.09.1002"})`
+            },
+            {
+              tool: "cari_pengetahuan",
+              label: bahasa === "en" ? "Search PHT Knowledge Base" : "Cari Pengetahuan PHT (RAG)",
+              status: "ok",
+              durasi_ms: 3,
+              ringkasan: "Pengendalian Hawar Daun Bakteri (Kresek)",
+              sumber: "Pedoman PHT Padi Kementan"
+            }
           ]
         }
       });
@@ -450,11 +556,9 @@ ATURAN WAJIB:
         else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
         else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
 
-        jejakTool.push({
-          tool: name,
-          status: "ok",
-          durasi_ms: Date.now() - t0
-        });
+        jejakTool.push(
+          buildToolTraceEntry(name, args, output, Date.now() - t0, bahasa)
+        );
 
         toolResponses.push({
           functionResponse: { name, response: output }
@@ -464,11 +568,7 @@ ATURAN WAJIB:
       contents.push({ role: "user", parts: toolResponses });
     }
 
-    jejakTool.unshift({
-      tool: "deteksi_gambar",
-      status: "ok",
-      durasi_ms: Date.now() - startVision
-    });
+    const visionDurationMs = Date.now() - startVision;
 
     const finalResponse = await ai.models.generateContent({
       model: MODEL_NAME,
@@ -544,6 +644,22 @@ ATURAN WAJIB:
     });
 
     const parsedData = JSON.parse(finalResponse.text);
+    const detectedName = parsedData?.hasil_deteksi?.nama_opt || "Tanaman Padi";
+    const detectedConf =
+      typeof parsedData?.hasil_deteksi?.tingkat_keyakinan === "number"
+        ? Math.round(parsedData.hasil_deteksi.tingkat_keyakinan * 100)
+        : null;
+
+    jejakTool.unshift({
+      tool: "deteksi_gambar",
+      label: bahasa === "en" ? "Leaf Vision Analysis" : "Deteksi Visual Daun (AI Vision)",
+      status: "ok",
+      durasi_ms: visionDurationMs,
+      ringkasan: detectedConf !== null
+        ? `${detectedName} (keyakinan ${detectedConf}%)`
+        : detectedName,
+      sumber: `Gemini Vision (${MODEL_NAME})`
+    });
 
     return res.json({
       status: "success",
@@ -569,6 +685,8 @@ ATURAN WAJIB:
 // 5. ENDPOINT 2: POST /agent/chat (Asisten Tanya Jawab)
 // ==========================================
 app.post("/agent/chat", requireAgentAccess, async (req, res) => {
+  const jejakTool = [];
+  const chatStartedAt = Date.now();
   try {
     const { konteks_lahan = {}, riwayat_percakapan = [], pesan = "", image_url = null } = req.body;
     const bahasa = konteks_lahan.bahasa === "en" ? "en" : "id";
@@ -607,7 +725,25 @@ app.post("/agent/chat", requireAgentAccess, async (req, res) => {
                 }
               }
             ]
-          }
+          },
+          jejak_tool: [
+            {
+              tool: "cek_cuaca",
+              label: bahasa === "en" ? "Check BMKG Weather" : "Cek Cuaca BMKG",
+              status: "ok",
+              durasi_ms: 8,
+              ringkasan: `${konteks_lahan.lokasi_nama || "Kuningan"}: Hujan Ringan (Mock)`,
+              sumber: `BMKG (${konteks_lahan.kode_adm4 || "32.08.09.1002"})`
+            },
+            {
+              tool: "usulkan_jadwal",
+              label: bahasa === "en" ? "Draft Schedule Proposal (HITL)" : "Susun Usulan Jadwal (HITL)",
+              status: "ok",
+              durasi_ms: 4,
+              ringkasan: "Pemupukan Susulan II (2026-12-14, prioritas sedang)",
+              sumber: "Human-in-the-Loop"
+            }
+          ]
         }
       });
     }
@@ -645,8 +781,17 @@ ATURAN WAJIB:
 
     const userParts = [{ text: promptChat }];
     if (image_url) {
+      const tImg = Date.now();
       const imgPart = await fetchImageAsPart(image_url);
       userParts.push(imgPart);
+      jejakTool.push({
+        tool: "deteksi_gambar",
+        label: bahasa === "en" ? "Read Attached Leaf Photo" : "Analisis Foto Lampiran",
+        status: "ok",
+        durasi_ms: Date.now() - tImg,
+        ringkasan: bahasa === "en" ? "Loaded farmer's photo for visual context" : "Memuat foto tanaman petani untuk analisis visual",
+        sumber: `Gemini Vision (${MODEL_NAME})`
+      });
     }
 
     let contents = [{ role: "user", parts: userParts }];
@@ -670,12 +815,17 @@ ATURAN WAJIB:
 
       for (const part of functionCalls) {
         const { name, args } = part.functionCall;
+        const t0 = Date.now();
         let output = {};
 
         if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
         else if (name === "cari_pengetahuan") output = eksekusiCariPengetahuan(args);
         else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
         else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
+
+        jejakTool.push(
+          buildToolTraceEntry(name, args, output, Date.now() - t0, bahasa)
+        );
 
         toolResponses.push({
           functionResponse: { name, response: output }
@@ -739,9 +889,26 @@ ATURAN WAJIB:
 
     const parsedChat = JSON.parse(finalChat.text);
 
+    if (jejakTool.length === 0) {
+      jejakTool.push({
+        tool: "analisis_konteks",
+        label: bahasa === "en" ? "Evaluate Field Context" : "Analisis Konteks Lahan",
+        status: "ok",
+        durasi_ms: Date.now() - chatStartedAt,
+        ringkasan:
+          bahasa === "en"
+            ? `Evaluated ${konteks_lahan.varietas || "rice"} (${konteks_lahan.fase_tanam || "-"}) context — answered directly without external tool calls`
+            : `Mengevaluasi konteks ${konteks_lahan.varietas || "padi"} (${konteks_lahan.fase_tanam || "-"}) — dijawab langsung tanpa panggilan tool eksternal`,
+        sumber: `Gemini (${MODEL_NAME})`
+      });
+    }
+
     return res.json({
       status: "success",
-      data: parsedChat
+      data: {
+        ...parsedChat,
+        jejak_tool: jejakTool
+      }
     });
   } catch (error) {
     console.error("Error /agent/chat:", error);
