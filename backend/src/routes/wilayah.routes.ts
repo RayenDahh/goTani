@@ -4,8 +4,139 @@ import {
     requireAuth,
     type AuthenticatedRequest
 } from "../middleware/requireAuth.js";
+import { supabaseAdmin } from "../lib/supabaseAdmin.js";
 
 const router = Router();
+
+function haversineKm(
+    lat1: number,
+    lon1: number,
+    lat2: number,
+    lon2: number
+): number {
+    const toRad = (deg: number) => (deg * Math.PI) / 180;
+    const R = 6371;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) *
+            Math.cos(toRad(lat2)) *
+            Math.sin(dLon / 2) *
+            Math.sin(dLon / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// ============================================
+// GET /api/v1/wilayah/terdekat?lat=-6.97&lon=108.47
+// Mencocokkan koordinat GPS ke desa/kecamatan terdekat
+// di Kabupaten Kuningan untuk prakiraan cuaca BMKG.
+// ============================================
+
+router.get("/terdekat", async (req: Request, res: Response) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+
+    if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180
+    ) {
+        return res.status(422).json({
+            status: "error",
+            error: {
+                code: "VALIDATION_ERROR",
+                message: "Koordinat lat/lon tidak valid.",
+                detail: null
+            }
+        });
+    }
+
+    try {
+        const { data: villages, error: villageError } = await supabaseAdmin
+            .from("wilayah")
+            .select("kode, nama, induk_kode, lat, lon")
+            .eq("tingkat", "desa")
+            .not("lat", "is", null)
+            .not("lon", "is", null);
+
+        if (villageError || !villages || villages.length === 0) {
+            return res.status(500).json({
+                status: "error",
+                error: {
+                    code: "INTERNAL_ERROR",
+                    message: "Data koordinat wilayah belum tersedia.",
+                    detail: null
+                }
+            });
+        }
+
+        let nearest = villages[0];
+        let minDistance = haversineKm(
+            lat,
+            lon,
+            Number(nearest.lat),
+            Number(nearest.lon)
+        );
+
+        for (let i = 1; i < villages.length; i += 1) {
+            const candidate = villages[i];
+            const dist = haversineKm(
+                lat,
+                lon,
+                Number(candidate.lat),
+                Number(candidate.lon)
+            );
+            if (dist < minDistance) {
+                minDistance = dist;
+                nearest = candidate;
+            }
+        }
+
+        let kecamatanNama = nearest.nama;
+        if (nearest.induk_kode) {
+            const { data: kec } = await supabaseAdmin
+                .from("wilayah")
+                .select("nama")
+                .eq("kode", nearest.induk_kode)
+                .maybeSingle();
+            if (kec?.nama) {
+                kecamatanNama = kec.nama;
+            }
+        }
+
+        const jarakKm = Math.round(minDistance * 10) / 10;
+
+        return res.status(200).json({
+            status: "success",
+            data: {
+                kode_adm4: nearest.kode,
+                desa: nearest.nama,
+                kecamatan_kode: nearest.induk_kode ?? "32.08.09",
+                kecamatan: kecamatanNama,
+                kabupaten: "Kuningan",
+                provinsi: "Jawa Barat",
+                lat: Number(nearest.lat),
+                lon: Number(nearest.lon),
+                jarak_km: jarakKm,
+                di_dalam_kuningan: jarakKm <= 35
+            }
+        });
+    } catch (error) {
+        console.error("Kesalahan GET wilayah/terdekat:", error);
+        return res.status(500).json({
+            status: "error",
+            error: {
+                code: "INTERNAL_ERROR",
+                message: "Gagal mencocokkan lokasi GPS ke wilayah Kuningan.",
+                detail: null
+            }
+        });
+    }
+});
 
 // ============================================
 // GET /api/v1/wilayah?induk_kode=

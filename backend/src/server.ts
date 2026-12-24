@@ -7,6 +7,7 @@ import wilayahRoutes from "./routes/wilayah.routes.js";
 import jadwalRoutes from "./routes/jadwal.routes.js";
 import riwayatRoutes from "./routes/riwayat.routes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
+import cuacaRoutes from "./routes/cuaca.routes.js";
 import diagnosaRoutes from "./routes/diagnosa.routes.js";
 import internalCuacaRoutes from "./routes/internal-cuaca.routes.js";
 import internalRiwayatRoutes from "./routes/internal-riwayat.routes.js";
@@ -77,6 +78,7 @@ app.use("/api/v1/wilayah", wilayahRoutes);
 app.use("/api/v1/jadwal", jadwalRoutes);
 app.use("/api/v1", riwayatRoutes);
 app.use("/api/v1/dashboard", dashboardRoutes);
+app.use("/api/v1/cuaca", cuacaRoutes);
 app.use("/api/v1/diagnosa", diagnosaRoutes);
 
 // Endpoint internal untuk AI Agent.

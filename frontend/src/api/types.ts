@@ -48,6 +48,19 @@ export interface WilayahResponseApi {
   wilayah: WilayahItemApi[];
 }
 
+export interface NearestWilayahApi {
+  kode_adm4: string;
+  desa: string;
+  kecamatan_kode: string;
+  kecamatan: string;
+  kabupaten: string;
+  provinsi: string;
+  lat: number;
+  lon: number;
+  jarak_km: number;
+  di_dalam_kuningan: boolean;
+}
+
 export interface LahanApi {
   lahan_id: string;
   nama_lahan: string;
@@ -149,10 +162,11 @@ export interface UpdateJadwalPayload {
 
 // 02-dashboard-cuaca-jadwal.json
 export interface CuacaHariIniApi {
+  lokasi?: string;
   kondisi: string;
   suhu_celcius: number;
   kelembapan_persen: number;
-  curah_hujan_mm: number;
+  curah_hujan_mm: number | null;
   peringatan_ai: string | null;
   sumber: string;
   diperbarui_pada: string;
@@ -163,7 +177,14 @@ export interface PrakiraanMendatangApi {
   kondisi: string;
   suhu_min_celcius: number;
   suhu_max_celcius: number;
-  curah_hujan_mm: number;
+  curah_hujan_mm: number | null;
+}
+
+export interface CuacaKuninganApi {
+  kode_adm4: string;
+  lokasi: string;
+  cuaca_hari_ini: CuacaHariIniApi;
+  prakiraan_mendatang: PrakiraanMendatangApi[];
 }
 
 export interface DashboardApi {
@@ -220,7 +241,7 @@ export interface DiagnosaResponseApi {
     kondisi: string;
     suhu_celcius: number;
     kelembapan_persen: number;
-    curah_hujan_mm: number;
+    curah_hujan_mm: number | null;
     sumber: string;
     diperbarui_pada: string;
     dampak_ke_tanaman: string;

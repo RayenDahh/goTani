@@ -14,9 +14,11 @@ import {
   createLogAktivitas,
   deleteJadwal,
   getAccessToken,
+  getCuacaByAdm4,
   getDashboard,
   getJadwalList,
   getLahanList,
+  getNearestWilayah,
   getProfil,
   getRiwayat,
   isUuid,
@@ -26,6 +28,7 @@ import {
   type CuacaHariIniApi,
   type JadwalApi,
   type LahanApi,
+  type NearestWilayahApi,
   type PrakiraanMendatangApi,
   type PrioritasApi,
   type RiwayatDiagnosaItemApi,
@@ -33,6 +36,7 @@ import {
 } from "@/api";
 
 import type { AppLang } from "@/lib/i18n";
+import { GeolocationError, requestBrowserLocation } from "@/lib/geolocation";
 
 export interface LandItem {
   id: string;
@@ -145,6 +149,7 @@ const DEFAULT_STATE: GoTaniState = {
       variety: "Ciherang",
       area: "1.2 Ha",
       location: "Kuningan, Kab. Kuningan",
+      kodeAdm4: "32.08.09.1002",
       phase: "Vegetatif (H-42)",
       dayCount: 42,
       totalDays: 105,
@@ -167,6 +172,7 @@ const DEFAULT_STATE: GoTaniState = {
       variety: "Rawit Merah",
       area: "0.6 Ha",
       location: "Cigugur, Kab. Kuningan",
+      kodeAdm4: "32.08.18.1001",
       phase: "Berbunga (H-28)",
       dayCount: 28,
       totalDays: 90,
@@ -348,6 +354,8 @@ const DEFAULT_STATE: GoTaniState = {
 };
 
 const STORAGE_KEY = "gotani_interactive_state_v1";
+const GPS_PROMPTED_KEY = "gotani_gps_prompted_v1";
+const DEFAULT_KUNINGAN_ADM4 = "32.08.09.1002";
 
 function formatTodayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -475,10 +483,16 @@ interface GoTaniContextValue extends GoTaniState {
   unreadCount: number;
   apiMode: "live" | "demo";
   isSyncing: boolean;
+  gpsStatus: "idle" | "loading" | "granted" | "denied" | "error";
   dashboardWeather: CuacaHariIniApi | null;
   dashboardForecast: PrakiraanMendatangApi[];
   diagnosisHistory: RiwayatDiagnosaItemApi[];
   refreshFromApi: () => Promise<void>;
+  detectLocationWeather: () => Promise<{
+    ok: boolean;
+    message: string;
+    nearest?: NearestWilayahApi;
+  }>;
   setLanguage: (lang: AppLang) => void;
   setActiveLandId: (id: string) => void;
   setProactiveMode: (val: boolean) => void;
@@ -528,6 +542,9 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [apiMode, setApiMode] = useState<"live" | "demo">("demo");
   const [isSyncing, setIsSyncing] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState<
+    "idle" | "loading" | "granted" | "denied" | "error"
+  >("idle");
   const [dashboardWeather, setDashboardWeather] =
     useState<CuacaHariIniApi | null>(null);
   const [dashboardForecast, setDashboardForecast] = useState<
@@ -537,7 +554,72 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     RiwayatDiagnosaItemApi[]
   >([]);
 
-  const syncLandTelemetry = useCallback(async (lahanId: string) => {
+  const syncKuninganWeather = useCallback(
+    async (kodeAdm4?: string, targetLandId?: string) => {
+      try {
+        const res = await getCuacaByAdm4(kodeAdm4 || DEFAULT_KUNINGAN_ADM4);
+        setDashboardWeather(res.cuaca_hari_ini ?? null);
+        setDashboardForecast(res.prakiraan_mendatang ?? []);
+
+        if (res.cuaca_hari_ini) {
+          const w = res.cuaca_hari_ini;
+          setState((prev) => ({
+            ...prev,
+            lands: prev.lands.map((land) =>
+              !targetLandId || land.id === targetLandId
+                ? {
+                    ...land,
+                    temp: `${w.suhu_celcius}°C`,
+                    humidity: `${w.kelembapan_persen}%`,
+                  }
+                : land
+            ),
+          }));
+        }
+      } catch {
+        // Backend offline; keep existing weather or demo fallback
+      }
+    },
+    []
+  );
+
+  const detectLocationWeather = useCallback(async () => {
+    setGpsStatus("loading");
+    try {
+      const coords = await requestBrowserLocation();
+      const nearest = await getNearestWilayah(coords.lat, coords.lon);
+      await syncKuninganWeather(nearest.kode_adm4);
+
+      const locationLabel = `Kec. ${nearest.kecamatan}, Kab. ${nearest.kabupaten}`;
+      setState((prev) => ({
+        ...prev,
+        farmer: {
+          ...prev.farmer,
+          location: locationLabel,
+        },
+      }));
+      setGpsStatus("granted");
+
+      const message = nearest.di_dalam_kuningan
+        ? `Lokasi terdeteksi: ${nearest.desa}, ${locationLabel}`
+        : `Posisi Anda di luar Kab. Kuningan (${nearest.jarak_km} km). Menampilkan cuaca BMKG terdekat: ${locationLabel}`;
+
+      return { ok: true, message, nearest };
+    } catch (error) {
+      if (error instanceof GeolocationError && error.code === "DENIED") {
+        setGpsStatus("denied");
+      } else {
+        setGpsStatus("error");
+      }
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Gagal mendeteksi lokasi GPS.";
+      return { ok: false, message };
+    }
+  }, [syncKuninganWeather]);
+
+  const syncLandTelemetry = useCallback(async (lahanId: string, fallbackAdm4?: string) => {
     if (!isUuid(lahanId)) return;
 
     const [dashboardRes, riwayatRes] = await Promise.allSettled([
@@ -547,10 +629,10 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
 
     if (dashboardRes.status === "fulfilled") {
       const dash = dashboardRes.value;
-      setDashboardWeather(dash.cuaca_hari_ini ?? null);
-      setDashboardForecast(dash.prakiraan_mendatang ?? []);
-
       if (dash.cuaca_hari_ini) {
+        setDashboardWeather(dash.cuaca_hari_ini);
+        setDashboardForecast(dash.prakiraan_mendatang ?? []);
+
         const w = dash.cuaca_hari_ini;
         setState((prev) => ({
           ...prev,
@@ -565,7 +647,11 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
               : land
           ),
         }));
+      } else {
+        await syncKuninganWeather(fallbackAdm4, lahanId);
       }
+    } else {
+      await syncKuninganWeather(fallbackAdm4, lahanId);
     }
 
     if (riwayatRes.status === "fulfilled") {
@@ -588,12 +674,13 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
             : prev.agentLogs,
       }));
     }
-  }, []);
+  }, [syncKuninganWeather]);
 
   const refreshFromApi = useCallback(async () => {
     const token = await getAccessToken();
     if (!token) {
       setApiMode("demo");
+      await syncKuninganWeather(DEFAULT_KUNINGAN_ADM4);
       return;
     }
 
@@ -612,6 +699,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
 
       if (!anySuccess) {
         setApiMode("demo");
+        await syncKuninganWeather(DEFAULT_KUNINGAN_ADM4);
         return;
       }
 
@@ -619,10 +707,12 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
 
       let mappedLands: LandItem[] = [];
       let nextActiveLandId: string | null = null;
+      let nextActiveAdm4: string | undefined;
 
       if (lahanRes.status === "fulfilled" && lahanRes.value.length > 0) {
         mappedLands = lahanRes.value.map(mapLahanApiToUi);
         nextActiveLandId = mappedLands[0].id;
+        nextActiveAdm4 = mappedLands[0].kodeAdm4;
       }
 
       const landsById = new Map(mappedLands.map((l) => [l.id, l]));
@@ -677,14 +767,17 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (nextActiveLandId) {
-        await syncLandTelemetry(nextActiveLandId);
+        await syncLandTelemetry(nextActiveLandId, nextActiveAdm4);
+      } else {
+        await syncKuninganWeather(DEFAULT_KUNINGAN_ADM4);
       }
     } catch {
       setApiMode("demo");
+      await syncKuninganWeather(DEFAULT_KUNINGAN_ADM4);
     } finally {
       setIsSyncing(false);
     }
-  }, [syncLandTelemetry]);
+  }, [syncLandTelemetry, syncKuninganWeather]);
 
   useEffect(() => {
     try {
@@ -704,6 +797,14 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     if (!hydrated) return;
     void refreshFromApi();
   }, [hydrated, refreshFromApi]);
+
+  // Minta izin lokasi browser sekali per sesi untuk mencocokkan cuaca BMKG Kuningan terdekat
+  useEffect(() => {
+    if (!hydrated || typeof window === "undefined") return;
+    if (window.sessionStorage.getItem(GPS_PROMPTED_KEY)) return;
+    window.sessionStorage.setItem(GPS_PROMPTED_KEY, "1");
+    void detectLocationWeather();
+  }, [hydrated, detectLocationWeather]);
 
   useEffect(() => {
     if (!hydrated || apiMode === "live") return;
@@ -731,9 +832,12 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setActiveLandId = (id: string) => {
+    const selected = state.lands.find((l) => l.id === id);
     setState((prev) => ({ ...prev, activeLandId: id }));
     if (apiMode === "live" && isUuid(id)) {
-      void syncLandTelemetry(id);
+      void syncLandTelemetry(id, selected?.kodeAdm4);
+    } else if (selected?.kodeAdm4) {
+      void syncKuninganWeather(selected.kodeAdm4, id);
     }
   };
 
@@ -1008,10 +1112,12 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         unreadCount,
         apiMode,
         isSyncing,
+        gpsStatus,
         dashboardWeather,
         dashboardForecast,
         diagnosisHistory,
         refreshFromApi,
+        detectLocationWeather,
         setLanguage,
         setActiveLandId,
         setProactiveMode,
