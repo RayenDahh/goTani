@@ -8,10 +8,14 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Cloud,
+  CloudLightning,
   CloudRain,
   CloudSun,
   Droplets,
   Leaf,
+  Loader2,
+  LocateFixed,
   MapPin,
   ScanLine,
   Sun,
@@ -21,10 +25,31 @@ import { useToast } from "@/components/ToastProvider";
 import { getUiText } from "@/lib/i18n";
 
 const FORECAST_3D = [
-  { day: "Besok (Kam)", cond: "Hujan Ringan", temp: "22°–27°C", rain: "80%", icon: "rain" },
-  { day: "Jumat", cond: "Cerah Berawan", temp: "21°–28°C", rain: "25%", icon: "partly" },
-  { day: "Sabtu", cond: "Cerah", temp: "22°–29°C", rain: "10%", icon: "sun" },
+  { day: "Besok", cond: "Hujan Ringan", temp: "22°–27°C", rain: "80%", icon: "rain" },
+  { day: "Lusa", cond: "Cerah Berawan", temp: "21°–28°C", rain: "25%", icon: "partly" },
+  { day: "Hari +3", cond: "Cerah", temp: "22°–29°C", rain: "10%", icon: "sun" },
 ];
+
+function classifyWeatherIcon(kondisi: string): "thunder" | "rain" | "cloudy" | "partly" | "sun" {
+  const lower = kondisi.toLowerCase();
+  if (lower.includes("petir")) return "thunder";
+  if (lower.includes("hujan")) return "rain";
+  if (lower.includes("cerah berawan")) return "partly";
+  if (lower.includes("berawan") || lower.includes("kabut") || lower.includes("udara")) return "cloudy";
+  return "sun";
+}
+
+function formatForecastDate(isoDate: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return new Intl.DateTimeFormat("id-ID", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(date);
+}
 
 export default function BerandaPage() {
   const {
@@ -33,9 +58,10 @@ export default function BerandaPage() {
     lands,
     schedules,
     unreadCount,
-    apiMode,
+    gpsStatus,
     dashboardWeather,
     dashboardForecast,
+    detectLocationWeather,
     setActiveLandId,
     toggleScheduleStatus,
   } = useGoTani();
@@ -50,8 +76,15 @@ export default function BerandaPage() {
     ? `${Math.round(dashboardWeather.suhu_celcius)}°C`
     : "24°C";
   const weatherCond = dashboardWeather?.kondisi ?? "Cerah Berawan";
+  const weatherHeroIcon = classifyWeatherIcon(weatherCond);
+  const weatherLocation = dashboardWeather?.lokasi
+    ? `${dashboardWeather.lokasi}, Jawa Barat`
+    : farmer.location;
   const weatherAdvice =
-    dashboardWeather?.peringatan_ai ?? "Ideal untuk penyemprotan pagi ini";
+    dashboardWeather?.peringatan_ai ??
+    (dashboardWeather
+      ? "Data prakiraan cuaca langsung dari BMKG untuk wilayah lahan Anda"
+      : "Hubungkan backend untuk memuat prakiraan BMKG live Kab. Kuningan");
   const weatherHumidity = dashboardWeather
     ? `${dashboardWeather.kelembapan_persen}%`
     : "68%";
@@ -64,16 +97,12 @@ export default function BerandaPage() {
   const forecastList =
     dashboardForecast.length > 0
       ? dashboardForecast.slice(0, 3).map((item) => ({
-          day: item.tanggal,
+          day: formatForecastDate(item.tanggal),
           cond: item.kondisi,
           temp: `${Math.round(item.suhu_min_celcius)}°–${Math.round(item.suhu_max_celcius)}°C`,
           rain:
             item.curah_hujan_mm != null ? `${item.curah_hujan_mm} mm` : "—",
-          icon: item.kondisi.toLowerCase().includes("hujan")
-            ? "rain"
-            : item.kondisi.toLowerCase().includes("berawan")
-              ? "partly"
-              : "sun",
+          icon: classifyWeatherIcon(item.kondisi),
         }))
       : FORECAST_3D;
 
@@ -82,9 +111,27 @@ export default function BerandaPage() {
       {/* Header Greeting */}
       <header className="flex items-center justify-between">
         <div>
-          <div className="flex items-center gap-1 text-[11px] font-medium text-[#1E6B38]">
-            <MapPin className="size-3.5" />
-            <span>{farmer.location}</span>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-[#1E6B38]">
+            <span className="inline-flex items-center gap-1">
+              <MapPin className="size-3.5" />
+              <span>{farmer.location}</span>
+            </span>
+            <button
+              type="button"
+              disabled={gpsStatus === "loading"}
+              onClick={async () => {
+                const res = await detectLocationWeather();
+                showToast(res.message, res.ok ? "success" : "info");
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-[#C8E6D0] bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#d7eedc] disabled:opacity-60"
+            >
+              {gpsStatus === "loading" ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <LocateFixed className="size-3" />
+              )}
+              <span>{gpsStatus === "loading" ? "Mendeteksi..." : "Lokasi Saya"}</span>
+            </button>
           </div>
           <h1 className="mt-0.5 text-[20px] font-bold text-[#162619] lg:text-[24px]">
             {t.hello}, {farmer.shortName}
@@ -126,7 +173,10 @@ export default function BerandaPage() {
           <div className="flex items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-[10px] font-semibold tracking-wider text-[#A7E0B8] uppercase">
-                {t.weatherTitle}{apiMode === "live" && dashboardWeather ? " • LIVE" : ""}
+                {t.weatherTitle}{dashboardWeather ? " • LIVE BMKG" : ""}
+              </p>
+              <p className="text-[11px] font-medium text-[#D8F3DF]">
+                {weatherLocation}
               </p>
               <div className="flex items-end gap-2">
                 <span className="text-[28px] font-bold leading-none lg:text-[34px]">
@@ -141,7 +191,17 @@ export default function BerandaPage() {
               </p>
             </div>
             <div className="flex size-[52px] shrink-0 items-center justify-center rounded-[18px] bg-white/15">
-              <Sun className="size-7 text-[#FDE047]" />
+              {weatherHeroIcon === "thunder" ? (
+                <CloudLightning className="size-7 text-[#FDE047]" />
+              ) : weatherHeroIcon === "rain" ? (
+                <CloudRain className="size-7 text-[#7DD3FC]" />
+              ) : weatherHeroIcon === "cloudy" ? (
+                <Cloud className="size-7 text-[#E2E8F0]" />
+              ) : weatherHeroIcon === "partly" ? (
+                <CloudSun className="size-7 text-[#FDE047]" />
+              ) : (
+                <Sun className="size-7 text-[#FDE047]" />
+              )}
             </div>
           </div>
 
@@ -192,8 +252,12 @@ export default function BerandaPage() {
                   >
                     <p className="font-semibold text-white">{f.day}</p>
                     <div className="my-1 flex items-center gap-1 text-[#D8F3DF]">
-                      {f.icon === "rain" ? (
+                      {f.icon === "thunder" ? (
+                        <CloudLightning className="size-3.5 text-[#FDE047]" />
+                      ) : f.icon === "rain" ? (
                         <CloudRain className="size-3.5 text-[#7DD3FC]" />
+                      ) : f.icon === "cloudy" ? (
+                        <Cloud className="size-3.5 text-[#E2E8F0]" />
                       ) : f.icon === "partly" ? (
                         <CloudSun className="size-3.5 text-[#FDE047]" />
                       ) : (

@@ -38,6 +38,8 @@ interface CacheEntry {
 
 type JsonObject = Record<string, unknown>;
 
+export const DEFAULT_KUNINGAN_ADM4 = "32.08.09.1002";
+
 const BMKG_URL =
     "https://www.bmkg.go.id/publik/cuaca/";
 
@@ -211,37 +213,72 @@ function getDominantCondition(
     return sorted[0]?.[0] ?? "Tidak diketahui";
 }
 
-// Slot prakiraan harian BMKG berdasarkan fixture yang diverifikasi.
-const EXPECTED_DAILY_FORECAST_TIMES = [
-    "01:00:00",
-    "04:00:00",
-    "07:00:00",
-    "10:00:00",
-    "13:00:00",
-    "16:00:00",
-    "19:00:00",
-    "22:00:00"
-] as const;
-
-// Total hujan hanya valid jika seluruh slot harian tersedia tepat satu kali.
+// Total hujan hanya valid jika seluruh 8 slot 3-jam harian tersedia tepat satu kali
+// (baik cadence 00/03/.../21, 01/04/.../22, maupun 02/05/.../23 WIB).
 function hasCompleteDailyCoverage(
     records: BMKGForecast[]
 ): boolean {
-    if (
-        records.length !==
-        EXPECTED_DAILY_FORECAST_TIMES.length
-    ) {
+    if (records.length !== 8) {
         return false;
     }
 
-    const actualTimes = records
-        .map(record => record.localDateTime.slice(11))
-        .sort((a, b) => a.localeCompare(b));
+    const hours: number[] = [];
 
-    return EXPECTED_DAILY_FORECAST_TIMES.every(
-        (expectedTime, index) =>
-            actualTimes[index] === expectedTime
+    for (const record of records) {
+        const timePart = record.localDateTime.slice(11);
+        const match = /^(\d{2}):00:00$/.exec(timePart);
+
+        if (!match) {
+            return false;
+        }
+
+        hours.push(Number(match[1]));
+    }
+
+    hours.sort((a, b) => a - b);
+
+    for (let i = 1; i < hours.length; i += 1) {
+        if (hours[i] - hours[i - 1] !== 3) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+export function buildWeatherAdvice(
+    saatIni: CuacaSaatIni,
+    prakiraan: PrakiraanCuaca[] = []
+): string {
+    const kondisiLower = saatIni.kondisi.toLowerCase();
+    const besokHujan = prakiraan.some(
+        item =>
+            item.kondisi.toLowerCase().includes("hujan") ||
+            item.kondisi.toLowerCase().includes("petir")
     );
+
+    if (kondisiLower.includes("petir") || kondisiLower.includes("hujan lebat")) {
+        return "Waspada hujan lebat/petir. Tunda aktivitas penyemprotan dan periksa saluran drainase sawah.";
+    }
+
+    if (
+        kondisiLower.includes("hujan") ||
+        (saatIni.curah_hujan_mm !== null && saatIni.curah_hujan_mm > 0)
+    ) {
+        return "Berpotensi hujan. Tunda penyemprotan pupuk daun atau pestisida agar tidak tercuci air hujan.";
+    }
+
+    if (saatIni.kelembapan_persen >= 85) {
+        return besokHujan
+            ? "Kelembapan tinggi & potensi hujan mendatang. Pantau risiko jamur (blas/bercak daun) pada padi."
+            : "Kelembapan udara tinggi. Pantau gejala penyakit jamur dan pastikan sirkulasi air lahan baik.";
+    }
+
+    if (besokHujan) {
+        return "Cuaca relatif kondusif hari ini, namun potensi hujan di hari mendatang. Jadwalkan perawatan lebih awal.";
+    }
+
+    return "Cuaca relatif kondusif untuk pemantauan lahan, pemupukan, atau perawatan rutin padi.";
 }
 
 // Menggabungkan data BMKG per tanggal lokal.

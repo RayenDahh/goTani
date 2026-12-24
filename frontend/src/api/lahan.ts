@@ -5,6 +5,7 @@ import type {
   CreateLahanPayload,
   CreateLahanResponseApi,
   LahanApi,
+  NearestWilayahApi,
   UpdateLahanPayload,
   WilayahResponseApi,
 } from "./types";
@@ -15,9 +16,17 @@ export async function getWilayah(
   const query = indukKode
     ? `?induk_kode=${encodeURIComponent(indukKode)}`
     : "";
-  return apiRequest<WilayahResponseApi>(`/api/v1/wilayah${query}`, {
-    requireAuth: false,
-  });
+  return apiRequest<WilayahResponseApi>(`/api/v1/wilayah${query}`);
+}
+
+export async function getNearestWilayah(
+  lat: number,
+  lon: number
+): Promise<NearestWilayahApi> {
+  return apiRequest<NearestWilayahApi>(
+    `/api/v1/wilayah/terdekat?lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lon))}`,
+    { requireAuth: false }
+  );
 }
 
 export async function getLahanList(): Promise<LahanApi[]> {

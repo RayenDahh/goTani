@@ -7,7 +7,10 @@ import {
     type AuthenticatedRequest
 } from "../middleware/requireAuth.js";
 
-import { getCuacaBMKG } from "../services/bmkg.service.js";
+import {
+    buildWeatherAdvice,
+    getCuacaBMKG
+} from "../services/bmkg.service.js";
 
 const router = Router();
 
@@ -313,9 +316,18 @@ router.get(
                 estimasi_panen: lahan.estimasi_panen
             };
 
-            // 7. Susun informasi cuaca hari ini.
+            // 7. Prakiraan mendatang hanya menampilkan
+            // tanggal setelah hari ini.
+            const prakiraanMendatang = cuaca
+                ? cuaca.prakiraan.filter(
+                    item => item.tanggal > today
+                )
+                : null;
+
+            // 8. Susun informasi cuaca hari ini.
             const cuacaHariIni = cuaca
                 ? {
+                    lokasi: cuaca.lokasi,
                     kondisi: cuaca.saat_ini.kondisi,
                     suhu_celcius:
                         cuaca.saat_ini.suhu_celcius,
@@ -323,23 +335,14 @@ router.get(
                         cuaca.saat_ini.kelembapan_persen,
                     curah_hujan_mm:
                         cuaca.saat_ini.curah_hujan_mm,
-
-                    // Belum tersedia sebelum integrasi
-                    // rekomendasi AI selesai.
-                    peringatan_ai: null,
-
+                    peringatan_ai: buildWeatherAdvice(
+                        cuaca.saat_ini,
+                        prakiraanMendatang ?? []
+                    ),
                     sumber: "BMKG",
                     diperbarui_pada:
                         cuaca.diperbarui_pada
                 }
-                : null;
-
-            // 8. Prakiraan mendatang hanya menampilkan
-            // tanggal setelah hari ini.
-            const prakiraanMendatang = cuaca
-                ? cuaca.prakiraan.filter(
-                    item => item.tanggal > today
-                )
                 : null;
 
             // 9. Susun jadwal sesuai kontrak dashboard.

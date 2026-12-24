@@ -207,3 +207,45 @@ test(
         );
     }
 );
+
+test(
+    "menghitung hujan jika cadence 3-jam bergeser (02:00..23:00)",
+    async () => {
+        const shiftedTimes = [
+            "02:00:00",
+            "05:00:00",
+            "08:00:00",
+            "11:00:00",
+            "14:00:00",
+            "17:00:00",
+            "20:00:00",
+            "23:00:00"
+        ];
+
+        const records = cloneRecords(completeDayRecords).map(
+            (record, index) => ({
+                ...record,
+                local_datetime: `2026-12-25 ${shiftedTimes[index]}`
+            })
+        );
+
+        const rawTotal = records.reduce(
+            (total, record) => total + (record.tp as number),
+            0
+        );
+
+        const expected = Math.round(
+            (rawTotal + Number.EPSILON) * 10
+        ) / 10;
+
+        const result = await fetchForecast(
+            "32.08.09.9006",
+            records
+        );
+
+        assert.equal(
+            result.prakiraan[0]?.curah_hujan_mm,
+            expected
+        );
+    }
+);

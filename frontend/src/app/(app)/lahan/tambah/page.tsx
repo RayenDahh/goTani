@@ -1,42 +1,43 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Calendar, Loader2, MapPin } from "lucide-react";
-import { getWilayah, type WilayahItemApi } from "@/api";
+import { Calendar, Loader2, LocateFixed, MapPin } from "lucide-react";
+import { getNearestWilayah, getWilayah, type WilayahItemApi } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
+import { requestBrowserLocation } from "@/lib/geolocation";
 
 const COMMODITIES = ["Padi", "Cabai", "Ubi Jalar", "Bawang"];
 
 const FALLBACK_KECAMATAN: WilayahItemApi[] = [
   { kode: "32.08.09", nama: "Kuningan", lat: -6.9788, lon: 108.4771 },
-  { kode: "32.08.10", nama: "Cigugur", lat: -6.9667, lon: 108.45 },
+  { kode: "32.08.18", nama: "Cigugur", lat: -6.9667, lon: 108.45 },
   { kode: "32.08.13", nama: "Cilimus", lat: -6.8794, lon: 108.4978 },
-  { kode: "32.08.06", nama: "Ciawigebang", lat: -6.9686, lon: 108.5672 },
+  { kode: "32.08.10", nama: "Ciawigebang", lat: -6.9686, lon: 108.5672 },
   { kode: "32.08.01", nama: "Kadugede", lat: -7.0114, lon: 108.4586 },
 ];
 
 const FALLBACK_DESA: Record<string, WilayahItemApi[]> = {
   "32.08.09": [
     { kode: "32.08.09.1002", nama: "Kuningan", lat: -6.9788, lon: 108.4771 },
-    { kode: "32.08.09.1003", nama: "Cijoho", lat: -6.9694, lon: 108.4819 },
-    { kode: "32.08.09.2007", nama: "Ancaran", lat: -6.9765, lon: 108.5015 },
+    { kode: "32.08.09.1005", nama: "Cijoho", lat: -6.9694, lon: 108.4819 },
+    { kode: "32.08.09.2014", nama: "Ancaran", lat: -6.9765, lon: 108.5015 },
   ],
-  "32.08.10": [
-    { kode: "32.08.10.1001", nama: "Cigugur", lat: -6.9667, lon: 108.45 },
-    { kode: "32.08.10.1002", nama: "Sukamulya", lat: -6.957, lon: 108.442 },
+  "32.08.18": [
+    { kode: "32.08.18.1001", nama: "Cigugur", lat: -6.9667, lon: 108.45 },
+    { kode: "32.08.18.1004", nama: "Sukamulya", lat: -6.957, lon: 108.442 },
   ],
   "32.08.13": [
-    { kode: "32.08.13.2001", nama: "Cilimus", lat: -6.8794, lon: 108.4978 },
-    { kode: "32.08.13.2004", nama: "Bojong", lat: -6.867, lon: 108.492 },
+    { kode: "32.08.13.2015", nama: "Cilimus", lat: -6.8794, lon: 108.4978 },
+    { kode: "32.08.13.2010", nama: "Bojong", lat: -6.867, lon: 108.492 },
   ],
-  "32.08.06": [
-    { kode: "32.08.06.2001", nama: "Ciawigebang", lat: -6.9686, lon: 108.5672 },
+  "32.08.10": [
+    { kode: "32.08.10.2003", nama: "Ciawigebang", lat: -6.9686, lon: 108.5672 },
   ],
   "32.08.01": [
-    { kode: "32.08.01.2001", nama: "Kadugede", lat: -7.0114, lon: 108.4586 },
+    { kode: "32.08.01.2005", nama: "Kadugede", lat: -7.0114, lon: 108.4586 },
   ],
 };
 
@@ -62,6 +63,9 @@ export default function TambahLahanPage() {
   );
   const [selectedDesaKode, setSelectedDesaKode] = useState("32.08.09.1002");
   const [loadingDesa, setLoadingDesa] = useState(false);
+  const [detectingGps, setDetectingGps] = useState(false);
+  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lon: number } | null>(null);
+  const pendingDesaKodeRef = useRef<string | null>(null);
 
   // Ambil daftar kecamatan Kab. Kuningan (32.08) dari backend jika tersedia
   useEffect(() => {
@@ -90,7 +94,13 @@ export default function TambahLahanPage() {
         if (!active) return;
         if (res.wilayah?.length) {
           setDesaList(res.wilayah);
-          setSelectedDesaKode(res.wilayah[0].kode);
+          const pending = pendingDesaKodeRef.current;
+          if (pending && res.wilayah.some((d) => d.kode === pending)) {
+            setSelectedDesaKode(pending);
+            pendingDesaKodeRef.current = null;
+          } else {
+            setSelectedDesaKode(res.wilayah[0].kode);
+          }
         } else {
           const fallback =
             FALLBACK_DESA[selectedKecKode] ?? FALLBACK_DESA["32.08.09"];
@@ -117,6 +127,51 @@ export default function TambahLahanPage() {
   const selectedKec = kecamatanList.find((k) => k.kode === selectedKecKode);
   const selectedDesa = desaList.find((d) => d.kode === selectedDesaKode);
 
+  const handleDetectGps = async () => {
+    setDetectingGps(true);
+    try {
+      const coords = await requestBrowserLocation();
+      setGpsCoords(coords);
+      const nearest = await getNearestWilayah(coords.lat, coords.lon);
+      pendingDesaKodeRef.current = nearest.kode_adm4;
+
+      if (!kecamatanList.some((k) => k.kode === nearest.kecamatan_kode)) {
+        setKecamatanList((prev) => [
+          ...prev,
+          {
+            kode: nearest.kecamatan_kode,
+            nama: nearest.kecamatan,
+            lat: nearest.lat,
+            lon: nearest.lon,
+          },
+        ]);
+      }
+
+      if (selectedKecKode === nearest.kecamatan_kode) {
+        if (desaList.some((d) => d.kode === nearest.kode_adm4)) {
+          setSelectedDesaKode(nearest.kode_adm4);
+          pendingDesaKodeRef.current = null;
+        }
+      } else {
+        setSelectedKecKode(nearest.kecamatan_kode);
+      }
+
+      showToast(
+        `GPS terdeteksi: ${nearest.desa}, Kec. ${nearest.kecamatan} (${coords.lat}, ${coords.lon})`,
+        "success"
+      );
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? error.message
+          : "Gagal mendeteksi lokasi GPS.",
+        "info"
+      );
+    } finally {
+      setDetectingGps(false);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const desaNama = selectedDesa?.nama ?? "Kuningan";
@@ -132,8 +187,8 @@ export default function TambahLahanPage() {
       kodeAdm4: selectedDesa?.kode || "32.08.09.1002",
       kecamatan: kecNama,
       desa: desaNama,
-      lat: selectedDesa?.lat ?? null,
-      lon: selectedDesa?.lon ?? null,
+      lat: gpsCoords?.lat ?? selectedDesa?.lat ?? null,
+      lon: gpsCoords?.lon ?? selectedDesa?.lon ?? null,
       startDate,
       aiMonitoring,
     });
@@ -230,14 +285,29 @@ export default function TambahLahanPage() {
 
         {/* Wilayah Kuningan (kode_adm4 untuk Cuaca BMKG) */}
         <div className="space-y-2.5 rounded-[16px] border border-[#C8E6D0] bg-[#F6F8F4]/70 p-3.5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[#162619]">
               <MapPin className="size-4 text-[#1E6B38]" />
               <span>Wilayah Lahan (Kab. Kuningan, Jawa Barat)</span>
             </span>
-            <span className="rounded-full bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
-              BMKG {selectedDesa?.kode ?? "32.08.09.1002"}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={detectingGps}
+                onClick={handleDetectGps}
+                className="inline-flex items-center gap-1 rounded-full bg-[#1E6B38] px-2.5 py-1 text-[10.5px] font-semibold text-white transition-colors hover:bg-[#143D22] disabled:opacity-60"
+              >
+                {detectingGps ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <LocateFixed className="size-3" />
+                )}
+                <span>{detectingGps ? "Mendeteksi..." : "Deteksi GPS"}</span>
+              </button>
+              <span className="rounded-full bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
+                BMKG {selectedDesa?.kode ?? "32.08.09.1002"}
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
