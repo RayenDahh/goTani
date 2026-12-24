@@ -1,5 +1,35 @@
 # Catatan perubahan kontrak
 
+## v1.4 (riwayat Asisten AI tersimpan; 25 Desember 2026)
+
+Perubahan kontrak:
+
+- **Asisten (`06`)**: menambahkan `GET /api/v1/asisten/chat?lahan_id=...` untuk memuat percakapan terbaru milik pengguna.
+- **Asisten (`06`)**: pesan petani dan balasan asisten disimpan di Supabase dan percakapan dilanjutkan melalui `percakapan_id`.
+- **Database**: skema percakapan dan pesan ditambahkan melalui migration `20261225010000_create_asisten_chat.sql`, dengan isolasi data berdasarkan pengguna dan lahan.
+
+Catatan implementasi:
+
+- Terapkan migration pada project Supabase sebelum menjalankan fitur chat.
+- AI Agent tetap stateless; backend mengirim riwayat yang tersimpan pada setiap request.
+
+## v1.3 (perbaikan integrasi cuaca BMKG; 21 Desember 2026)
+
+Perubahan kontrak:
+
+- **Curah hujan BMKG**: `curah_hujan_mm` pada cuaca saat ini dan prakiraan bertipe number atau null. `null` berarti BMKG tidak menyediakan nilai pengukuran; `0` berarti nilai terukur nol milimeter.
+- **Dashboard (`02`)**: data cuaca tetap dapat dikirim ketika BMKG tidak menyediakan field `tp`. Nilai curah hujan menjadi null. Total curah hujan harian juga null jika ada interval prakiraan 3-jam yang tidak lengkap.
+- **Diagnosa (`01`)**: `analisis_cuaca` dapat bernilai null jika pengambilan data BMKG gagal. Jika objek cuaca tersedia, nilai `curah_hujan_mm` tetap dapat null.
+- **AI Agent (`07`)**: tool `cek_cuaca` mendokumentasikan respons sukses dan respons tidak tersedia (`tersedia: false`, `alasan`). Mode live tidak boleh mengganti kegagalan BMKG dengan data cuaca statis.
+- **Keamanan informasi**: AI Agent wajib mempertahankan nilai null dan tidak mengarang angka curah hujan.
+
+Catatan kompatibilitas:
+
+- Konsumen API harus menangani `curah_hujan_mm: null` secara eksplisit. Jangan mengubahnya menjadi angka nol.
+
+---
+
+
 ## v1.2 (hasil QA Sprint 1)
 
 Perubahan yang memengaruhi kode (breaking):

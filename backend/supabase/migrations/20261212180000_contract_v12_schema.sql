@@ -9,8 +9,8 @@
 -- - The enum values follow docs/contracts/00-konvensi-dan-enum.json.
 -- - 09-auth.json currently says "email_password" in one place;
 --   the canonical enum and profile example say "email".
--- - The percakapan table is intentionally deferred until its
---   message/history data structure is agreed by the project team.
+-- - The conversation and message tables are added by
+--   20261225010000_create_asisten_chat.sql.
 -- ============================================================
 
 -- 1. PROFILE ENUMS
@@ -287,7 +287,7 @@ CREATE POLICY gotani_padi_delete_own
 -- ============================================================
 -- MANUAL FOLLOW-UPS (not part of this migration):
 -- 1. Resolve email vs email_password naming in 00 and 09 contracts.
--- 2. Define the percakapan/message schema before creating its table.
+-- 2. Resolved by 20261225010000_create_asisten_chat.sql.
 -- 3. Update backend profile endpoints to map profiles.id -> user_id
 --    and profiles.created_at -> dibuat_pada.
 -- 4. Make lahan list/detail endpoints exclude archived_at IS NOT NULL.

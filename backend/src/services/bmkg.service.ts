@@ -3,7 +3,7 @@ export interface CuacaSaatIni {
     kondisi: string;
     suhu_celcius: number;
     kelembapan_persen: number;
-    curah_hujan_mm: number;
+    curah_hujan_mm: number | null;
 }
 
 export interface PrakiraanCuaca {
@@ -11,7 +11,7 @@ export interface PrakiraanCuaca {
     kondisi: string;
     suhu_min_celcius: number;
     suhu_max_celcius: number;
-    curah_hujan_mm: number;
+    curah_hujan_mm: number | null;
 }
 
 export interface DataCuacaBMKG {
@@ -26,7 +26,7 @@ interface BMKGForecast {
     tanggal: string;
     suhu: number;
     kelembapan: number;
-    curahHujan: number;
+    curahHujan: number | null;
     kodeCuaca: number;
     kondisi: string;
 }
@@ -37,6 +37,8 @@ interface CacheEntry {
 }
 
 type JsonObject = Record<string, unknown>;
+
+export const DEFAULT_KUNINGAN_ADM4 = "32.08.09.1002";
 
 const BMKG_URL =
     "https://www.bmkg.go.id/publik/cuaca/";
@@ -140,7 +142,12 @@ function parseForecast(value: unknown): BMKGForecast | null {
 
     const suhu = getNumber(value.t);
     const kelembapan = getNumber(value.hu);
-    const curahHujan = getNumber(value.tp);
+    const rainfallIsProvided =
+        value.tp !== undefined &&
+        value.tp !== null;
+    const curahHujan = rainfallIsProvided
+        ? getNumber(value.tp)
+        : null;
     const kondisi = getString(value.weather_desc);
     const kodeCuaca = getNumber(value.weather);
 
@@ -151,8 +158,8 @@ function parseForecast(value: unknown): BMKGForecast | null {
         ) ||
         suhu === null ||
         kelembapan === null ||
-        curahHujan === null ||
-        curahHujan < 0 ||
+        (rainfallIsProvided &&
+            (curahHujan === null || curahHujan < 0)) ||
         !kondisi
     ) {
         return null;
@@ -206,6 +213,74 @@ function getDominantCondition(
     return sorted[0]?.[0] ?? "Tidak diketahui";
 }
 
+// Total hujan hanya valid jika seluruh 8 slot 3-jam harian tersedia tepat satu kali
+// (baik cadence 00/03/.../21, 01/04/.../22, maupun 02/05/.../23 WIB).
+function hasCompleteDailyCoverage(
+    records: BMKGForecast[]
+): boolean {
+    if (records.length !== 8) {
+        return false;
+    }
+
+    const hours: number[] = [];
+
+    for (const record of records) {
+        const timePart = record.localDateTime.slice(11);
+        const match = /^(\d{2}):00:00$/.exec(timePart);
+
+        if (!match) {
+            return false;
+        }
+
+        hours.push(Number(match[1]));
+    }
+
+    hours.sort((a, b) => a - b);
+
+    for (let i = 1; i < hours.length; i += 1) {
+        if (hours[i] - hours[i - 1] !== 3) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+export function buildWeatherAdvice(
+    saatIni: CuacaSaatIni,
+    prakiraan: PrakiraanCuaca[] = []
+): string {
+    const kondisiLower = saatIni.kondisi.toLowerCase();
+    const besokHujan = prakiraan.some(
+        item =>
+            item.kondisi.toLowerCase().includes("hujan") ||
+            item.kondisi.toLowerCase().includes("petir")
+    );
+
+    if (kondisiLower.includes("petir") || kondisiLower.includes("hujan lebat")) {
+        return "Waspada hujan lebat/petir. Tunda aktivitas penyemprotan dan periksa saluran drainase sawah.";
+    }
+
+    if (
+        kondisiLower.includes("hujan") ||
+        (saatIni.curah_hujan_mm !== null && saatIni.curah_hujan_mm > 0)
+    ) {
+        return "Berpotensi hujan. Tunda penyemprotan pupuk daun atau pestisida agar tidak tercuci air hujan.";
+    }
+
+    if (saatIni.kelembapan_persen >= 85) {
+        return besokHujan
+            ? "Kelembapan tinggi & potensi hujan mendatang. Pantau risiko jamur (blas/bercak daun) pada padi."
+            : "Kelembapan udara tinggi. Pantau gejala penyakit jamur dan pastikan sirkulasi air lahan baik.";
+    }
+
+    if (besokHujan) {
+        return "Cuaca relatif kondusif hari ini, namun potensi hujan di hari mendatang. Jadwalkan perawatan lebih awal.";
+    }
+
+    return "Cuaca relatif kondusif untuk pemantauan lahan, pemupukan, atau perawatan rutin padi.";
+}
+
 // Menggabungkan data BMKG per tanggal lokal.
 function aggregateDailyForecast(
     entries: BMKGForecast[],
@@ -228,18 +303,26 @@ function aggregateDailyForecast(
                 record => record.suhu
             );
 
-            const totalRainfall = records.reduce(
-                (total, record) =>
-                    total + record.curahHujan,
-                0
+            const hasCompleteRainfall =
+                hasCompleteDailyCoverage(records) &&
+                records.every(
+                record => record.curahHujan !== null
             );
+
+            const totalRainfall = hasCompleteRainfall
+                ? records.reduce(
+                    (total, record) =>
+                        total + (record.curahHujan ?? 0),
+                    0
+                )
+                : null;
 
             return {
                 tanggal,
                 kondisi: getDominantCondition(records),
                 suhu_min_celcius: Math.min(...temperatures),
                 suhu_max_celcius: Math.max(...temperatures),
-                curah_hujan_mm: roundOne(totalRainfall)
+                curah_hujan_mm: totalRainfall === null ? null : roundOne(totalRainfall)
             };
         });
 }

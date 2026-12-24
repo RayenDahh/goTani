@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "versi": "1.2",
+    "versi": "1.3",
     "deskripsi": "Diagnosa penyakit/hama dari foto. Alur: foto, deteksi, cek cuaca dan fase tanam, rekomendasi PHT, simpan riwayat.",
     "pemilik": "Backend (endpoint), AI Engineer (isi hasil)",
     "rujukan": "00-konvensi-dan-enum.json",
@@ -119,6 +119,10 @@
             "detail": null
           }
         }
+      ],
+      "catatan_data_cuaca": [
+        "analisis_cuaca bernilai null jika pengambilan data BMKG gagal secara keseluruhan.",
+        "Jika objek analisis_cuaca tersedia, curah_hujan_mm bertipe number atau null. null berarti nilai curah hujan tidak disediakan BMKG, sedangkan 0 berarti nilai terukur nol milimeter."
       ]
     }
   ]

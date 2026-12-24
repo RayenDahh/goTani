@@ -32,6 +32,7 @@ Data referensi (bukan kontrak) ada di `docs/references/`.
 3. Field tanpa nilai dikirim `null`, tidak dihilangkan.
 4. `user_id` tidak dikirim di body. Diambil dari token Supabase.
 5. Agen tidak memberi dosis pestisida. Saat ragu, minta foto ulang atau rujuk penyuluh.
+6. Untuk data curah hujan BMKG, null berarti pengukuran tidak tersedia. Angka 0 berarti nilai terukur nol milimeter. Konsumen API wajib menangani kedua kondisi secara berbeda.
 
 ## Cara mengubah kontrak
 

@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "versi": "1.2",
+    "versi": "1.3",
     "deskripsi": "Kontrak internal backend dan ai-agent. Bukan untuk frontend.",
     "pemilik": "AI Engineer dan Backend Engineer (disetujui Project Lead)",
     "keputusan_desain": [
@@ -104,7 +104,11 @@
         }
       },
       "catatan": "Bentuk data sama dengan 01 (tanpa diagnosa_id, tanggal, disclaimer). Backend melengkapi dan menyimpan.",
-      "catatan_bahasa": "konteks_lahan.bahasa (id atau en) berasal dari profil pengguna. Jika en belum didukung, balas dalam id."
+      "catatan_bahasa": "konteks_lahan.bahasa (id atau en) berasal dari profil pengguna. Jika en belum didukung, balas dalam id.",
+      "catatan_data_cuaca": [
+        "analisis_cuaca dapat bernilai null jika tool cek_cuaca tidak memperoleh data BMKG.",
+        "Jika analisis_cuaca berupa objek, curah_hujan_mm bertipe number atau null. AI Agent wajib mempertahankan null dan tidak boleh menebak nilainya."
+      ]
     },
     {
       "endpoint": "POST {AI_AGENT_URL}/agent/chat",
@@ -176,7 +180,12 @@
             }
           ]
         }
-      }
+      },
+      "catatan_data_cuaca": [
+        "curah_hujan_mm pada saat_ini dan setiap item prakiraan bertipe number atau null.",
+        "Jika BMKG tidak menyertakan tp, backend tetap memproses rekaman cuaca yang valid dan meneruskan null untuk curah hujan.",
+        "Curah hujan prakiraan harian bernilai null jika terdapat interval 3-jam yang tidak memiliki data tp."
+      ]
     },
     {
       "endpoint": "GET /internal/v1/lahan/{lahan_id}/riwayat?limit=5",
@@ -374,25 +383,97 @@
         ]
       },
       "output_schema": {
-        "type": "object",
-        "properties": {
-          "lokasi": {
-            "type": "string"
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "lokasi": {
+                "type": "string"
+              },
+              "saat_ini": {
+                "type": "object",
+                "properties": {
+                  "kondisi": {
+                    "type": "string"
+                  },
+                  "suhu_celcius": {
+                    "type": "number"
+                  },
+                  "kelembapan_persen": {
+                    "type": "number"
+                  },
+                  "curah_hujan_mm": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "null berarti nilai curah hujan tidak tersedia dari BMKG."
+                  }
+                },
+                "required": [
+                  "kondisi",
+                  "suhu_celcius",
+                  "kelembapan_persen",
+                  "curah_hujan_mm"
+                ]
+              },
+              "prakiraan": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "tanggal": {
+                      "type": "string"
+                    },
+                    "kondisi": {
+                      "type": "string"
+                    },
+                    "suhu_min_celcius": {
+                      "type": "number"
+                    },
+                    "suhu_max_celcius": {
+                      "type": "number"
+                    },
+                    "curah_hujan_mm": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "null berarti total curah hujan harian tidak dapat dihitung lengkap."
+                    }
+                  },
+                  "required": [
+                    "tanggal",
+                    "kondisi",
+                    "suhu_min_celcius",
+                    "suhu_max_celcius",
+                    "curah_hujan_mm"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "lokasi",
+              "saat_ini",
+              "prakiraan"
+            ]
           },
-          "saat_ini": {
-            "type": "object"
-          },
-          "prakiraan": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
+          {
+            "type": "object",
+            "properties": {
+              "tersedia": {
+                "type": "boolean",
+                "const": false
+              },
+              "alasan": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tersedia",
+              "alasan"
+            ]
           }
-        },
-        "required": [
-          "lokasi",
-          "saat_ini",
-          "prakiraan"
         ]
       }
     },

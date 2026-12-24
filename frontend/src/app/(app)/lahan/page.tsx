@@ -1,173 +1,81 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
-import { ChevronRight, RefreshCw } from "lucide-react";
-import { getSupabaseBrowserClient } from "@/lib/supabase";
-
-type Lahan = {
-  lahan_id: string;
-  nama_lahan: string;
-  komoditas: string;
-  varietas_padi: string;
-  luas_lahan_m2: number;
-  provinsi: string;
-  kabupaten: string;
-  kecamatan: string;
-  desa: string;
-  tanggal_mulai_tanam: string;
-  usia_hst: number | null;
-  fase_tanam: string | null;
-  estimasi_panen: string | null;
-};
-
-type LahanResponse = {
-  status?: string;
-  data?: {
-    lahan?: Lahan[];
-  };
-  error?: {
-    message?: string;
-  };
-};
-
-const FASE_LABELS: Record<string, string> = {
-  persemaian: "Persemaian",
-  vegetatif: "Vegetatif",
-  primordia: "Primordia",
-  bunting: "Bunting",
-  berbunga: "Berbunga",
-  pengisian_bulir: "Pengisian Bulir",
-  pemasakan: "Pemasakan",
-  panen: "Panen",
-};
-
-function formatNumber(value: number): string {
-  return new Intl.NumberFormat("id-ID", {
-    maximumFractionDigits: 2,
-  }).format(value);
-}
-
-function formatDate(value: string | null): string {
-  if (!value) return "Belum ditentukan";
-
-  const date = new Date(`${value}T00:00:00+07:00`);
-
-  if (Number.isNaN(date.getTime())) {
-    return "Belum ditentukan";
-  }
-
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "Asia/Jakarta",
-  }).format(date);
-}
+import { Archive, ChevronRight, Pencil, Search, X } from "lucide-react";
+import { useGoTani, type LandItem } from "@/context/GoTaniContext";
+import { useToast } from "@/components/ToastProvider";
+import { getUiText } from "@/lib/i18n";
 
 export default function LahanPage() {
-  const [lahan, setLahan] = useState<Lahan[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+  const { lands, language, setActiveLandId, updateLand, archiveLand } =
+    useGoTani();
+  const t = getUiText(language).lahan;
+  const { showToast } = useToast();
+  const [query, setQuery] = useState("");
+  const [editingLand, setEditingLand] = useState<LandItem | null>(null);
+  const [draftName, setDraftName] = useState("");
+  const [draftVariety, setDraftVariety] = useState("");
+  const [draftArea, setDraftArea] = useState("");
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadLahan() {
-      setLoading(true);
-      setError(null);
-
-      try {
-        const supabase = getSupabaseBrowserClient();
-
-        const {
-          data: { session },
-          error: sessionError,
-        } = await supabase.auth.getSession();
-
-        if (sessionError) throw sessionError;
-
-        if (!session?.access_token) {
-          throw new Error("Sesi login tidak ditemukan. Silakan login kembali.");
-        }
-
-        const apiBase =
-          process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
-
-        const response = await fetch(
-          `${apiBase.replace(/\/+$/, "")}/api/v1/lahan`,
-          {
-            method: "GET",
-            headers: {
-              Authorization: `Bearer ${session.access_token}`,
-            },
-            cache: "no-store",
-          }
-        );
-
-        const result = (await response.json()) as LahanResponse;
-
-        if (!response.ok) {
-          throw new Error(
-            result.error?.message || "Gagal mengambil data lahan."
-          );
-        }
-
-        if (
-          result.status !== "success" ||
-          !Array.isArray(result.data?.lahan)
-        ) {
-          throw new Error("Format respons data lahan tidak valid.");
-        }
-
-        if (!cancelled) {
-          setLahan(result.data.lahan);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Terjadi kesalahan saat mengambil data lahan."
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    }
-
-    void loadLahan();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [reloadKey]);
-
-  const totalLuasHa = lahan.reduce(
-    (total, field) => total + Number(field.luas_lahan_m2 || 0) / 10000,
-    0
+  const filteredLands = lands.filter(
+    (l) =>
+      l.name.toLowerCase().includes(query.toLowerCase()) ||
+      l.commodity.toLowerCase().includes(query.toLowerCase()) ||
+      l.variety.toLowerCase().includes(query.toLowerCase())
   );
 
+  const avgHealth = Math.round(
+    lands.reduce((acc, l) => acc + l.healthScore, 0) / Math.max(1, lands.length)
+  );
+  const warningCount = lands.filter((l) => l.statusTone !== "healthy").length;
+
+  const openEditModal = (land: LandItem) => {
+    setEditingLand(land);
+    setDraftName(land.name);
+    setDraftVariety(land.variety);
+    setDraftArea(land.area);
+  };
+
+  const handleSaveEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingLand) return;
+    updateLand(editingLand.id, {
+      name: draftName.trim() || editingLand.name,
+      variety: draftVariety.trim() || editingLand.variety,
+      area: draftArea.trim() || editingLand.area,
+    });
+    showToast(`Lahan "${draftName.trim() || editingLand.name}" diperbarui!`);
+    setEditingLand(null);
+  };
+
+  const handleArchive = (land: LandItem) => {
+    if (lands.length <= 1) {
+      showToast("Minimal harus ada 1 lahan aktif.", "info");
+      return;
+    }
+    archiveLand(land.id);
+    showToast(
+      `Lahan "${land.name}" diarsipkan. Riwayat diagnosa tetap aman.`,
+      "info"
+    );
+  };
+
   return (
-    <div className="space-y-5">
-      {/* Header */}
+    <div className="animate-fade-up space-y-5">
       <header className="flex items-center justify-between">
         <h1 className="text-[20px] font-bold text-[#162619] lg:text-[24px]">
-          Lahan Saya
+          {t.title}
         </h1>
-
         <Link
           href="/lahan/tambah"
-          className="rounded-full bg-[#1E6B38] px-3.5 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-[#143D22]"
+          className="rounded-full bg-[#1E6B38] px-3.5 py-2 text-[12px] font-semibold text-white transition-all hover:bg-[#143D22] active:scale-95"
         >
-          + Tambah
+          {t.addBtn}
         </Link>
       </header>
 
-      {/* Fields Summary */}
+      {/* Fields Summary Hero */}
       <section
         className="space-y-3 rounded-[22px] p-4 text-white shadow-[0px_4px_14px_0px_rgba(20,61,33,0.12)] sm:p-5"
         style={{
@@ -177,168 +85,219 @@ export default function LahanPage() {
       >
         <div>
           <h2 className="text-[16px] font-bold text-white lg:text-[18px]">
-            {loading
-              ? "Memuat data lahan..."
-              : `${lahan.length} Lahan Aktif (Total ${formatNumber(totalLuasHa)} Ha)`}
+            {lands.length} {t.activeFields}
           </h2>
           <p className="text-[11px] text-[#C8E6D0] lg:text-[12px]">
-            Data lahan tersinkronisasi dengan akun GoTani
+            {t.subtitle}
           </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 sm:max-w-lg">
           <div className="rounded-[12px] bg-white/14 px-3 py-2">
-            <p className="text-[10px] text-[#C8E6D0]">Jumlah Lahan</p>
+            <p className="text-[10px] text-[#C8E6D0]">{t.avgHealth}</p>
             <p className="text-[12.5px] font-semibold text-white">
-              {loading ? "..." : `${lahan.length} Lahan`}
+              {avgHealth}% Optimal
             </p>
           </div>
-
           <div className="rounded-[12px] bg-white/14 px-3 py-2">
-            <p className="text-[10px] text-[#C8E6D0]">Total Luas</p>
+            <p className="text-[10px] text-[#C8E6D0]">{t.attention}</p>
             <p className="text-[12.5px] font-semibold text-white">
-              {loading ? "..." : `${formatNumber(totalLuasHa)} Hektar`}
+              {warningCount > 0
+                ? `${warningCount} Blok`
+                : t.allSafe}
             </p>
           </div>
         </div>
       </section>
 
-      {/* Error */}
-      {error && (
-        <section className="space-y-3 rounded-[18px] border border-red-200 bg-red-50 p-4">
-          <p className="text-[13px] font-semibold text-red-700">
-            Gagal memuat data lahan
-          </p>
-          <p className="text-[12px] text-red-600">{error}</p>
+      {/* Search Bar */}
+      <div className="flex items-center gap-2.5 rounded-[14px] border border-[#E2E8DF] bg-white px-3.5 py-2.5 focus-within:border-[#1E6B38]">
+        <Search className="size-4 text-[#859689]" />
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t.searchPlaceholder}
+          className="w-full bg-transparent text-[13px] text-[#162619] outline-none placeholder:text-[#859689]"
+        />
+      </div>
 
-          <button
-            type="button"
-            onClick={() => setReloadKey((current) => current + 1)}
-            className="inline-flex items-center gap-2 rounded-full bg-red-700 px-3.5 py-2 text-[12px] font-semibold text-white"
-          >
-            <RefreshCw className="size-3.5" />
-            Coba Lagi
-          </button>
-        </section>
-      )}
-
-      {/* Loading */}
-      {loading && (
-        <div className="rounded-[18px] border border-[#E2E8DF] bg-white p-6 text-center">
-          <p className="text-[13px] text-[#546658]">
-            Mengambil data lahan dari server...
-          </p>
-        </div>
-      )}
-
-      {/* Field Cards */}
-      {!loading && !error && lahan.length > 0 && (
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-          {lahan.map((field) => {
-            const faseLabel = field.fase_tanam
-              ? FASE_LABELS[field.fase_tanam] || field.fase_tanam
-              : "Belum ditentukan";
-
-            const luasHa = Number(field.luas_lahan_m2) / 10000;
-
-            return (
+      {/* Field Cards Grid */}
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+        {filteredLands.map((field) => {
+          const isWarning = field.statusTone === "warning";
+          return (
+            <div
+              key={field.id}
+              className="flex flex-col justify-between gap-2.5 rounded-[18px] border border-[#E2E8DF] bg-white p-4 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-all hover:border-[#1E6B38]/50 hover:shadow-md"
+            >
               <Link
-                key={field.lahan_id}
-                href={`/scan?lahan_id=${encodeURIComponent(field.lahan_id)}`}
-                className="flex flex-col gap-3 rounded-[18px] border border-[#E2E8DF] bg-white p-4 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)] transition-all hover:border-[#C8E6D0]"
+                href="/analisis"
+                onClick={() => setActiveLandId(field.id)}
+                className="flex flex-col gap-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-[14px] font-bold text-[#162619]">
-                    {field.nama_lahan}
+                    {field.name} — {field.variety}
                   </h3>
-
-                  <span className="shrink-0 rounded-full bg-[#E6F4EA] px-2.5 py-1 text-[10px] font-semibold text-[#1E6B38]">
-                    Aktif
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+                      isWarning
+                        ? "bg-[#FEF3C7] text-[#B45309]"
+                        : "bg-[#E6F4EA] text-[#1E6B38]"
+                    }`}
+                  >
+                    {field.statusLabel}
                   </span>
                 </div>
 
                 <p className="text-[11.5px] text-[#546658]">
-                  {field.komoditas.toUpperCase()} • {field.varietas_padi}
+                  {t.area} {field.area} • {field.phase}
                 </p>
 
-                <div className="space-y-2 rounded-[14px] bg-[#F6F8F4] p-3">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#859689]">Luas Lahan</span>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[10.5px]">
+                    <span className="text-[#546658]">{t.growthIndex}</span>
                     <span className="font-semibold text-[#162619]">
-                      {formatNumber(luasHa)} Ha
+                      {field.growthIndex}%
                     </span>
                   </div>
-
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#859689]">Fase Tanam</span>
-                    <span className="font-semibold text-[#162619]">
-                      {faseLabel}
-                    </span>
+                  <div className="h-[7px] w-full overflow-hidden rounded-full bg-[#E8EEE5]">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        isWarning ? "bg-[#D97706]" : "bg-[#2E9E53]"
+                      }`}
+                      style={{ width: `${field.growthIndex}%` }}
+                    />
                   </div>
-
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#859689]">Usia Tanaman</span>
-                    <span className="font-semibold text-[#162619]">
-                      {field.usia_hst === null
-                        ? "Belum tersedia"
-                        : `${field.usia_hst} HST`}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#859689]">Lokasi</span>
-                    <span className="text-right font-semibold text-[#162619]">
-                      {field.desa}, {field.kabupaten}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-0.5 text-[11px]">
-                  <span className="font-medium text-[#859689]">
-                    Panen: {formatDate(field.estimasi_panen)}
-                  </span>
-
-                  <span className="inline-flex items-center gap-0.5 font-semibold text-[#1E6B38]">
-                    Scan Tanaman
-                    <ChevronRight className="size-3.5" />
-                  </span>
                 </div>
               </Link>
-            );
-          })}
-        </div>
-      )}
 
-      {/* Empty State */}
-      {!loading && !error && lahan.length === 0 && (
-        <div className="rounded-[18px] border border-dashed border-[#C8E6D0] bg-white px-5 py-8 text-center">
-          <h3 className="text-[14px] font-semibold text-[#162619]">
-            Belum ada lahan aktif
-          </h3>
-          <p className="mt-2 text-[12px] text-[#546658]">
-            Tambahkan data lahan untuk mulai menggunakan pemantauan GoTani.
-          </p>
-          <Link
-            href="/lahan/tambah"
-            className="mt-4 inline-block rounded-full bg-[#1E6B38] px-4 py-2.5 text-[12px] font-semibold text-white"
+              <div className="flex items-center justify-between gap-2 border-t border-[#F0F4EE] pt-2.5 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(field)}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#E2E8DF] bg-[#F6F8F4] px-2.5 py-1 text-[10.5px] font-semibold text-[#546658] transition-colors hover:border-[#1E6B38] hover:text-[#1E6B38]"
+                  >
+                    <Pencil className="size-3" />
+                    <span>{t.edit}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleArchive(field)}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#FEE2E2] bg-[#FEF2F2] px-2.5 py-1 text-[10.5px] font-semibold text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
+                  >
+                    <Archive className="size-3" />
+                    <span>{t.archive}</span>
+                  </button>
+                </div>
+
+                <Link
+                  href="/analisis"
+                  onClick={() => setActiveLandId(field.id)}
+                  className="inline-flex items-center gap-0.5 font-semibold text-[#1E6B38] hover:underline"
+                >
+                  {t.viewAnalysis}
+                  <ChevronRight className="size-3.5" />
+                </Link>
+              </div>
+            </div>
+          );
+        })}
+
+        <Link
+          href="/lahan/tambah"
+          className="flex flex-col items-center justify-center gap-1 rounded-[18px] border-[1.5px] border-dashed border-[#C8E6D0] bg-[#E6F4EA]/70 px-4 py-6 text-center transition-colors hover:bg-[#E6F4EA] md:col-span-2"
+        >
+          <span className="text-[13px] font-semibold text-[#1E6B38]">
+            {t.addNewCard}
+          </span>
+          <span className="text-[11px] text-[#546658]">
+            {t.addNewSub}
+          </span>
+        </Link>
+      </div>
+
+      {/* Edit Land Modal */}
+      {editingLand && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveEdit}
+            className="animate-fade-up w-full max-w-md space-y-4 rounded-[24px] bg-white p-5 shadow-2xl"
           >
-            + Tambah Lahan
-          </Link>
+            <div className="flex items-center justify-between">
+              <h3 className="text-[16px] font-bold text-[#162619]">
+                Edit Data Lahan
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingLand(null)}
+                className="rounded-full p-1 text-[#859689] hover:bg-[#F6F8F4]"
+              >
+                <X className="size-5" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[12px] font-semibold text-[#162619]">
+                Nama Blok Lahan
+              </label>
+              <input
+                type="text"
+                required
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                className="w-full rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 text-[13px] font-medium outline-none focus:border-[#1E6B38] focus:bg-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1.5">
+                <label className="block text-[12px] font-semibold text-[#162619]">
+                  Varietas
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={draftVariety}
+                  onChange={(e) => setDraftVariety(e.target.value)}
+                  className="w-full rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 text-[13px] font-medium outline-none focus:border-[#1E6B38] focus:bg-white"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[12px] font-semibold text-[#162619]">
+                  Luas Lahan
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={draftArea}
+                  onChange={(e) => setDraftArea(e.target.value)}
+                  className="w-full rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2.5 text-[13px] font-medium outline-none focus:border-[#1E6B38] focus:bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingLand(null)}
+                className="flex-1 rounded-[14px] border border-[#E2E8DF] py-2.5 text-[13px] font-semibold text-[#546658]"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="flex-1 rounded-[14px] bg-[#1E6B38] py-2.5 text-[13px] font-semibold text-white hover:bg-[#143D22]"
+              >
+                Simpan Perubahan
+              </button>
+            </div>
+          </form>
         </div>
       )}
-
-      {/* Add New Field Card */}
-      <Link
-        href="/lahan/tambah"
-        className="flex flex-col items-center justify-center gap-1 rounded-[18px] border-[1.5px] border-dashed border-[#C8E6D0] bg-[#E6F4EA]/70 px-4 py-6 text-center transition-colors hover:bg-[#E6F4EA] md:col-span-2"
-      >
-        <span className="text-[13px] font-semibold text-[#1E6B38]">
-          + Tambah Blok Lahan Baru
-        </span>
-        <span className="text-[11px] text-[#546658]">
-          Tambahkan lahan untuk pemantauan tanaman
-        </span>
-      </Link>
     </div>
   );
 }

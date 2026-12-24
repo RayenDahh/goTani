@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "versi": "1.1",
+    "versi": "1.2",
     "deskripsi": "Data halaman utama: info lahan, cuaca, prakiraan, dan jadwal.",
     "pemilik": "Backend",
     "rujukan": "00-konvensi-dan-enum.json"
@@ -72,7 +72,10 @@
       },
       "catatan": [
         "prakiraan_mendatang dihitung backend dari data BMKG 3-jam (suhu min/max dan total curah hujan per hari lokal).",
-        "Jika BMKG gagal: cuaca_hari_ini dan prakiraan_mendatang bernilai null, bagian lain tetap dikirim."
+        "Jika BMKG gagal: cuaca_hari_ini dan prakiraan_mendatang bernilai null, bagian lain tetap dikirim.",
+        "curah_hujan_mm pada cuaca_hari_ini dan prakiraan_mendatang bertipe number atau null. null berarti data curah hujan tidak disediakan BMKG; 0 berarti nilai terukur nol milimeter.",
+        "Jika BMKG menyediakan data cuaca tetapi tidak menyertakan tp, data suhu, kelembapan, kondisi, dan prakiraan tetap dikirim. Field curah_hujan_mm bernilai null.",
+        "Total curah hujan harian hanya dihitung jika seluruh interval prakiraan 3-jam pada tanggal tersebut mempunyai nilai tp numerik. Jika satu atau lebih interval tidak tersedia, total harian bernilai null agar tidak menyajikan jumlah parsial sebagai total lengkap."
       ],
       "response_error": [
         {
