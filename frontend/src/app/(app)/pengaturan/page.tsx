@@ -3,23 +3,27 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronRight, RotateCcw, X } from "lucide-react";
+import { ChevronRight, RefreshCw, X } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
-import { useGoTani } from "@/context/GoTaniContext";
+import { useGoTani, type UserPreferences } from "@/context/GoTaniContext";
 import { signOutUser } from "@/lib/auth";
 
 export default function PengaturanPage() {
   const router = useRouter();
   const { showToast } = useToast();
-  const { farmer, language, setLanguage, updateFarmer, resetDemo } =
-    useGoTani();
+  const {
+    farmer,
+    language,
+    preferences,
+    isSyncing,
+    setLanguage,
+    updateFarmer,
+    updatePreferences,
+    refreshFromApi,
+  } = useGoTani();
   const isEn = language === "en";
   const isSu = language === "su";
-
-  const [rainAlert, setRainAlert] = useState(true);
-  const [dataSaver, setDataSaver] = useState(true);
-  const [voiceReply, setVoiceReply] = useState(true);
 
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [draftName, setDraftName] = useState(farmer.name);
@@ -27,18 +31,17 @@ export default function PengaturanPage() {
 
   const handleToggle = (
     name: string,
-    current: boolean,
-    setter: React.Dispatch<React.SetStateAction<boolean>>
+    key: keyof Pick<UserPreferences, "rainAlert" | "dataSaver" | "voiceReply">
   ) => {
-    const next = !current;
-    setter(next);
+    const next = !preferences[key];
+    updatePreferences({ [key]: next });
     showToast(`${name} ${next ? "aktif" : "nonaktif"}`, "info");
   };
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     updateFarmer({
-      name: draftName.trim() || "Pak Asep",
+      name: draftName.trim() || farmer.name || "Petani GoTani",
       location: draftLoc.trim() || "Kab. Kuningan, Jawa Barat",
     });
     setEditModalOpen(false);
@@ -192,6 +195,7 @@ export default function PengaturanPage() {
         <div className="divide-y divide-[#F0F4EE] rounded-[20px] border border-[#E2E8DF] bg-white px-4 py-1 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)]">
           {[
             {
+              key: "rainAlert" as const,
               title: isEn
                 ? "Rain Warning Notifications"
                 : isSu
@@ -202,10 +206,10 @@ export default function PengaturanPage() {
                 : isSu
                   ? "Kintun bewara sateuacan jadwal nyemprot"
                   : "Kirim peringatan sebelum jadwal semprot",
-              val: rainAlert,
-              setter: setRainAlert,
+              val: preferences.rainAlert,
             },
             {
+              key: "dataSaver" as const,
               title: isEn
                 ? "Field Data Saver Mode"
                 : isSu
@@ -216,10 +220,10 @@ export default function PengaturanPage() {
                 : isSu
                   ? "Kompres poto scan nalika sinyal lemah"
                   : "Kompres foto scan saat sinyal lemah",
-              val: dataSaver,
-              setter: setDataSaver,
+              val: preferences.dataSaver,
             },
             {
+              key: "voiceReply" as const,
               title: isEn
                 ? "AI Voice Reply"
                 : isSu
@@ -230,12 +234,11 @@ export default function PengaturanPage() {
                 : isSu
                   ? "Bacakeun saran nganggo Basa Sunda Kuningan"
                   : "Bacakan saran sesuai bahasa aplikasi aktif",
-              val: voiceReply,
-              setter: setVoiceReply,
+              val: preferences.voiceReply,
             },
           ].map((pref) => (
             <div
-              key={pref.title}
+              key={pref.key}
               className="flex items-center justify-between gap-3 py-3"
             >
               <div>
@@ -248,7 +251,7 @@ export default function PengaturanPage() {
                 type="button"
                 role="switch"
                 aria-checked={pref.val}
-                onClick={() => handleToggle(pref.title, pref.val, pref.setter)}
+                onClick={() => handleToggle(pref.title, pref.key)}
                 className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
                   pref.val ? "bg-[#1E6B38]" : "bg-[#D4DDD1]"
                 }`}
@@ -279,17 +282,22 @@ export default function PengaturanPage() {
           </Link>
           <button
             type="button"
-            onClick={() => {
-              resetDemo();
-              showToast("Data demo dikembalikan ke kondisi awal!", "info");
+            disabled={isSyncing}
+            onClick={async () => {
+              await refreshFromApi();
+              showToast("Data akun, lahan, jadwal, dan cuaca BMKG disinkronkan!", "success");
             }}
-            className="flex w-full items-center justify-between py-3 text-left transition-colors hover:text-[#1E6B38]"
+            className="flex w-full items-center justify-between py-3 text-left transition-colors hover:text-[#1E6B38] disabled:opacity-60"
           >
             <span className="flex items-center gap-2 text-[12.5px] font-semibold text-[#162619]">
-              <RotateCcw className="size-4 text-[#1E6B38]" />
-              <span>Reset Data Demo Interaktif</span>
+              <RefreshCw
+                className={`size-4 text-[#1E6B38] ${isSyncing ? "animate-spin" : ""}`}
+              />
+              <span>Sinkronkan Ulang Data Server</span>
             </span>
-            <span className="text-[11px] font-medium text-[#546658]">Reset</span>
+            <span className="text-[11px] font-medium text-[#546658]">
+              {isSyncing ? "Memuat..." : "Sinkron"}
+            </span>
           </button>
           <div className="flex items-center justify-between py-3">
             <span className="text-[12.5px] font-semibold text-[#162619]">

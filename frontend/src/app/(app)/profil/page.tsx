@@ -1,25 +1,25 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { CalendarCheck2, Leaf, Settings } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
-import { useGoTani } from "@/context/GoTaniContext";
+import { useGoTani, type UserPreferences } from "@/context/GoTaniContext";
 
 export default function ProfilPage() {
   const { showToast } = useToast();
-  const { farmer, lands, agentLogs } = useGoTani();
-  const [autoWeather, setAutoWeather] = useState(true);
-  const [earlyPestAlert, setEarlyPestAlert] = useState(true);
-  const [sundaVoice, setSundaVoice] = useState(true);
+  const { farmer, lands, agentLogs, preferences, updatePreferences } =
+    useGoTani();
 
   const toggleSetting = (
     label: string,
-    current: boolean,
-    setter: React.Dispatch<React.SetStateAction<boolean>>
+    key: keyof Pick<
+      UserPreferences,
+      "autoWeather" | "earlyPestAlert" | "sundaVoice"
+    >
   ) => {
-    const next = !current;
-    setter(next);
+    const next = !preferences[key];
+    updatePreferences({ [key]: next });
     showToast(`${label} ${next ? "diaktifkan" : "dinonaktifkan"}`, "info");
   };
 
@@ -69,15 +69,15 @@ export default function ProfilPage() {
                 </p>
               </div>
               <div className="rounded-[12px] bg-white/14 px-2.5 py-2">
-                <p className="text-[10px] text-[#C8E6D0]">Scan Bulan Ini</p>
+                <p className="text-[10px] text-[#C8E6D0]">Riwayat Scan</p>
                 <p className="text-[12.5px] font-semibold text-white">
                   {farmer.scanCount} Foto
                 </p>
               </div>
               <div className="rounded-[12px] bg-white/14 px-2.5 py-2">
-                <p className="text-[10px] text-[#C8E6D0]">Aksi Agen AI</p>
+                <p className="text-[10px] text-[#C8E6D0]">Aktivitas Tercatat</p>
                 <p className="text-[12.5px] font-semibold text-white">
-                  {12 + agentLogs.length} Selesai
+                  {agentLogs.length} Catatan
                 </p>
               </div>
             </div>
@@ -91,26 +91,26 @@ export default function ProfilPage() {
             <div className="divide-y divide-[#F0F4EE] rounded-[20px] border border-[#E2E8DF] bg-white px-4 py-1 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)]">
               {[
                 {
+                  key: "autoWeather" as const,
                   title: "Penyesuaian Jadwal Cuaca",
                   desc: "Ubah jadwal semprot saat prediksi hujan",
-                  value: autoWeather,
-                  setter: setAutoWeather,
+                  value: preferences.autoWeather,
                 },
                 {
+                  key: "earlyPestAlert" as const,
                   title: "Peringatan Dini Hama AI",
                   desc: "Notifikasi risiko wabah dari data lokal",
-                  value: earlyPestAlert,
-                  setter: setEarlyPestAlert,
+                  value: preferences.earlyPestAlert,
                 },
                 {
+                  key: "sundaVoice" as const,
                   title: "Perintah Suara Daerah",
                   desc: "Dukung suara bahasa Sunda (Kuningan)",
-                  value: sundaVoice,
-                  setter: setSundaVoice,
+                  value: preferences.sundaVoice,
                 },
               ].map((row) => (
                 <div
-                  key={row.title}
+                  key={row.key}
                   className="flex items-center justify-between gap-3 py-3"
                 >
                   <div className="min-w-0">
@@ -123,9 +123,7 @@ export default function ProfilPage() {
                     type="button"
                     role="switch"
                     aria-checked={row.value}
-                    onClick={() =>
-                      toggleSetting(row.title, row.value, row.setter)
-                    }
+                    onClick={() => toggleSetting(row.title, row.key)}
                     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
                       row.value ? "bg-[#1E6B38]" : "bg-[#D4DDD1]"
                     }`}
@@ -146,41 +144,53 @@ export default function ProfilPage() {
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="text-[14px] font-semibold text-[#162619]">
-                Aksi Agen Terbaru ({agentLogs.length})
+                Aktivitas &amp; Aksi Terbaru ({agentLogs.length})
               </h2>
               <Link
                 href="/notifikasi"
                 className="text-[12px] font-semibold text-[#1E6B38] hover:underline"
               >
-                Semua
+                Notifikasi
               </Link>
             </div>
 
-            <div className="space-y-2.5">
-              {agentLogs.slice(0, 5).map((log, idx) => (
-                <div
-                  key={log.id}
-                  className="flex items-center gap-2.5 rounded-[16px] border border-[#E2E8DF] bg-white px-3 py-3"
-                >
-                  <div className="flex size-9 shrink-0 items-center justify-center rounded-[12px] bg-[#E6F4EA] text-[#1E6B38]">
-                    {idx % 2 === 0 ? (
-                      <CalendarCheck2 className="size-[18px]" />
-                    ) : (
-                      <Leaf className="size-[18px]" />
-                    )}
+            {agentLogs.length === 0 ? (
+              <div className="rounded-[16px] border border-dashed border-[#C8E6D0] bg-white p-5 text-center">
+                <p className="text-[12.5px] font-semibold text-[#162619]">
+                  Belum ada catatan aktivitas
+                </p>
+                <p className="mt-1 text-[11px] text-[#546658]">
+                  Riwayat aksi dari Scan AI, jadwal perawatan, dan Agen AI akan
+                  tercatat otomatis di sini.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {agentLogs.slice(0, 5).map((log, idx) => (
+                  <div
+                    key={log.id}
+                    className="flex items-center gap-2.5 rounded-[16px] border border-[#E2E8DF] bg-white px-3 py-3"
+                  >
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-[12px] bg-[#E6F4EA] text-[#1E6B38]">
+                      {idx % 2 === 0 ? (
+                        <CalendarCheck2 className="size-[18px]" />
+                      ) : (
+                        <Leaf className="size-[18px]" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[12.5px] font-semibold text-[#162619]">
+                        {log.title}
+                      </p>
+                      <p className="text-[11px] text-[#546658]">{log.time}</p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-[#E6F4EA] px-2 py-1 text-[10px] font-semibold text-[#1E6B38]">
+                      {log.status}
+                    </span>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[12.5px] font-semibold text-[#162619]">
-                      {log.title}
-                    </p>
-                    <p className="text-[11px] text-[#546658]">{log.time}</p>
-                  </div>
-                  <span className="shrink-0 rounded-full bg-[#E6F4EA] px-2 py-1 text-[10px] font-semibold text-[#1E6B38]">
-                    {log.status}
-                  </span>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </section>
 
           <div className="grid grid-cols-2 gap-2.5">

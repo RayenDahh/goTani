@@ -2,20 +2,55 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Bug, Droplets, Leaf, ScanLine, Thermometer } from "lucide-react";
+import { Bug, Droplets, Leaf, Plus, ScanLine, Thermometer } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
-
-const DAYS = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
+import { formatShortDayMonthId } from "@/lib/date";
 
 export default function AnalisisPage() {
   const { showToast } = useToast();
-  const { lands, activeLandId, setActiveLandId, proactiveMode, setProactiveMode } =
-    useGoTani();
+  const {
+    lands,
+    activeLandId,
+    setActiveLandId,
+    proactiveMode,
+    setProactiveMode,
+    diagnosisHistory,
+  } = useGoTani();
   const [selectedDayIdx, setSelectedDayIdx] = useState(6);
 
   const land = lands.find((l) => l.id === activeLandId) ?? lands[0];
+
+  if (!land) {
+    return (
+      <div className="animate-fade-up space-y-4">
+        <PageHeader title="Analisis Lahan AI" backHref="/beranda" />
+        <div className="flex flex-col items-center justify-center gap-3 rounded-[22px] border border-dashed border-[#C8E6D0] bg-white px-6 py-12 text-center">
+          <p className="text-[15px] font-bold text-[#162619]">
+            Belum Ada Lahan untuk Dianalisis
+          </p>
+          <p className="max-w-sm text-[12px] text-[#546658]">
+            Tambahkan minimal 1 lahan padi agar GoTani bisa memantau cuaca BMKG,
+            kesehatan tanaman, dan riwayat scan penyakit Anda.
+          </p>
+          <Link
+            href="/lahan/tambah"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#1E6B38] px-4 py-2.5 text-[12px] font-semibold text-white hover:bg-[#143D22]"
+          >
+            <Plus className="size-4" />
+            <span>Tambah Lahan Pertama</span>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const dayLabels =
+    land.weeklyLabels?.length === 7
+      ? land.weeklyLabels
+      : ["H-6", "H-5", "H-4", "H-3", "H-2", "H-1", "Hari Ini"];
+
   const progressPct = Math.min(
     100,
     Math.round((land.dayCount / land.totalDays) * 100)
@@ -25,7 +60,7 @@ export default function AnalisisPage() {
     land.weeklyTrend.reduce((a, b) => a + b, 0) / land.weeklyTrend.length
   );
 
-  // Build SVG points dynamically from land.weeklyTrend (values 0..100 -> y 82..14)
+  // Build SVG points dynamically from land.weeklyTrend (values 30..100 -> y 82..12)
   const points = land.weeklyTrend.map((val, idx) => {
     const x = 14 + idx * 52;
     const y = 84 - ((val - 30) / 70) * 68;
@@ -36,7 +71,16 @@ export default function AnalisisPage() {
     .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`)
     .join(" ");
   const areaPath = `${linePath} L ${points[points.length - 1].x} 88 L ${points[0].x} 88 Z`;
-  const activePoint = points[selectedDayIdx] ?? points[6];
+  const activePoint = points[selectedDayIdx] ?? points[points.length - 1];
+
+  const humidityNum = parseInt(land.humidity.replace(/[^0-9]/g, ""), 10);
+  const humidityBadge = !Number.isFinite(humidityNum)
+    ? "Memuat"
+    : humidityNum >= 85
+      ? "Tinggi"
+      : humidityNum <= 55
+        ? "Kering"
+        : "Optimal";
 
   return (
     <div className="animate-fade-up space-y-4">
@@ -92,21 +136,27 @@ export default function AnalisisPage() {
                 {land.phase}
               </h2>
               <p className="text-[11px] text-[#546658]">
-                Luas {land.area}, Analisis Foto &amp; Cuaca AI
+                Luas {land.area} • Analisis Riwayat Scan &amp; Cuaca BMKG
               </p>
             </div>
             <div
               className={`flex flex-col items-center rounded-[14px] px-3 py-1.5 ${
                 land.healthScore >= 85
                   ? "bg-[#E6F4EA] text-[#1E6B38]"
-                  : "bg-[#FEF3C7] text-[#B45309]"
+                  : land.healthScore >= 65
+                    ? "bg-[#FEF3C7] text-[#B45309]"
+                    : "bg-[#FEE2E2] text-[#DC2626]"
               }`}
             >
               <span className="text-[16px] font-bold leading-tight">
                 {land.healthScore}%
               </span>
               <span className="text-[9px] font-semibold">
-                {land.healthScore >= 85 ? "Sehat" : "Pantau"}
+                {land.healthScore >= 85
+                  ? "Sehat"
+                  : land.healthScore >= 65
+                    ? "Pantau"
+                    : "Waspada"}
               </span>
             </div>
           </div>
@@ -167,7 +217,7 @@ export default function AnalisisPage() {
       {/* Analisis Kondisi Lahan (AI) Metrics */}
       <section className="space-y-3">
         <h2 className="text-[14px] font-semibold text-[#162619]">
-          Analisis Kondisi Lahan (AI)
+          Analisis Kondisi Lahan (BMKG &amp; Riwayat Scan)
         </h2>
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -176,15 +226,21 @@ export default function AnalisisPage() {
               <div className="flex size-8 items-center justify-center rounded-[10px] bg-[#E0F2FE] text-[#0284C7]">
                 <Droplets className="size-4" />
               </div>
-              <span className="rounded-full bg-[#E0F2FE] px-2 py-0.5 text-[10px] font-semibold text-[#0369A1]">
-                Optimal
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  humidityBadge === "Tinggi"
+                    ? "bg-[#FEF3C7] text-[#B45309]"
+                    : "bg-[#E0F2FE] text-[#0369A1]"
+                }`}
+              >
+                {humidityBadge}
               </span>
             </div>
             <div>
               <p className="text-[20px] font-bold text-[#162619]">
                 {land.humidity}
               </p>
-              <p className="text-[11px] text-[#546658]">Indeks Kelembapan</p>
+              <p className="text-[11px] text-[#546658]">Kelembapan (BMKG)</p>
             </div>
           </div>
 
@@ -197,17 +253,23 @@ export default function AnalisisPage() {
                 className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                   land.pestRisk === "Rendah"
                     ? "bg-[#E6F4EA] text-[#1E6B38]"
-                    : "bg-[#FEF3C7] text-[#B45309]"
+                    : land.pestRisk === "Tinggi"
+                      ? "bg-[#FEE2E2] text-[#DC2626]"
+                      : "bg-[#FEF3C7] text-[#B45309]"
                 }`}
               >
-                {land.pestRisk === "Rendah" ? "Aman" : "Waspada"}
+                {land.pestRisk === "Rendah"
+                  ? "Aman"
+                  : land.pestRisk === "Tinggi"
+                    ? "Tindakan"
+                    : "Waspada"}
               </span>
             </div>
             <div>
               <p className="text-[20px] font-bold text-[#162619]">
                 {land.pestRisk}
               </p>
-              <p className="text-[11px] text-[#546658]">Risiko Hama AI</p>
+              <p className="text-[11px] text-[#546658]">Risiko OPT / Hama</p>
             </div>
           </div>
 
@@ -217,7 +279,7 @@ export default function AnalisisPage() {
                 <Thermometer className="size-4" />
               </div>
               <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-semibold text-[#B45309]">
-                Normal
+                Live
               </span>
             </div>
             <div>
@@ -233,15 +295,21 @@ export default function AnalisisPage() {
               <div className="flex size-8 items-center justify-center rounded-[10px] bg-[#E6F4EA] text-[#1E6B38]">
                 <Leaf className="size-4" />
               </div>
-              <span className="rounded-full bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
-                Sehat
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  land.nutrition === "Perlu Cek"
+                    ? "bg-[#FEF3C7] text-[#B45309]"
+                    : "bg-[#E6F4EA] text-[#1E6B38]"
+                }`}
+              >
+                {land.nutrition === "Optimal" ? "Terjaga" : "Pantau"}
               </span>
             </div>
             <div>
               <p className="text-[20px] font-bold text-[#162619]">
                 {land.nutrition}
               </p>
-              <p className="text-[11px] text-[#546658]">Nutrisi Daun (AI)</p>
+              <p className="text-[11px] text-[#546658]">Status Pemupukan</p>
             </div>
           </div>
         </div>
@@ -252,15 +320,16 @@ export default function AnalisisPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-[13px] font-semibold text-[#162619]">
-              Tren Kesehatan Lahan (7 Hari)
+              Tren Kesehatan Lahan (7 Hari Terakhir)
             </h2>
             <p className="text-[11px] text-[#859689]">
-              Klik hari di bawah untuk melihat detail skor harian
+              Dihitung dari hasil scan penyakit, log perawatan, dan kelembapan
+              BMKG
             </p>
           </div>
           <div className="flex items-center gap-2">
             <span className="rounded-full bg-[#E6F4EA] px-2.5 py-1 text-[11px] font-bold text-[#1E6B38]">
-              {DAYS[selectedDayIdx]}: {activePoint.val}%
+              {dayLabels[selectedDayIdx]}: {activePoint.val}%
             </span>
             <span className="text-[11px] font-semibold text-[#546658]">
               Rata-rata {avgScore}%
@@ -281,11 +350,31 @@ export default function AnalisisPage() {
                 <stop offset="100%" stopColor="#2E9E53" stopOpacity="0" />
               </linearGradient>
             </defs>
-            <line x1="0" y1="20" x2="340" y2="20" stroke="#E8EEE5" strokeDasharray="3 3" />
-            <line x1="0" y1="50" x2="340" y2="50" stroke="#E8EEE5" strokeDasharray="3 3" />
-            <line x1="0" y1="80" x2="340" y2="80" stroke="#E8EEE5" strokeDasharray="3 3" />
+            <line
+              x1="0"
+              y1="20"
+              x2="340"
+              y2="20"
+              stroke="#E8EEE5"
+              strokeDasharray="3 3"
+            />
+            <line
+              x1="0"
+              y1="50"
+              x2="340"
+              y2="50"
+              stroke="#E8EEE5"
+              strokeDasharray="3 3"
+            />
+            <line
+              x1="0"
+              y1="80"
+              x2="340"
+              y2="80"
+              stroke="#E8EEE5"
+              strokeDasharray="3 3"
+            />
 
-            {/* Vertical guide for selected day */}
             <line
               x1={activePoint.x}
               y1="10"
@@ -310,7 +399,7 @@ export default function AnalisisPage() {
               const isSelected = idx === selectedDayIdx;
               return (
                 <g
-                  key={DAYS[idx]}
+                  key={dayLabels[idx]}
                   className="cursor-pointer"
                   onClick={() => setSelectedDayIdx(idx)}
                 >
@@ -330,11 +419,11 @@ export default function AnalisisPage() {
         </div>
 
         <div className="grid grid-cols-7 gap-1">
-          {DAYS.map((day, idx) => {
+          {dayLabels.map((day, idx) => {
             const active = idx === selectedDayIdx;
             return (
               <button
-                key={day}
+                key={`${day}-${idx}`}
                 type="button"
                 onClick={() => setSelectedDayIdx(idx)}
                 className={`rounded-lg py-1 text-[10.5px] font-semibold transition-colors ${
@@ -348,6 +437,60 @@ export default function AnalisisPage() {
             );
           })}
         </div>
+      </section>
+
+      {/* Riwayat Diagnosa Asli dari Supabase */}
+      <section className="space-y-3 rounded-[20px] border border-[#E2E8DF] bg-white px-4 py-4 shadow-[0px_4px_14px_0px_rgba(20,61,33,0.06)]">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[13px] font-semibold text-[#162619]">
+            Riwayat Scan Penyakit ({diagnosisHistory.length})
+          </h2>
+          <Link
+            href="/scan"
+            className="text-[11.5px] font-semibold text-[#1E6B38] hover:underline"
+          >
+            + Scan Baru
+          </Link>
+        </div>
+
+        {diagnosisHistory.length === 0 ? (
+          <div className="rounded-[14px] border border-dashed border-[#C8E6D0] bg-[#F6F8F4]/70 p-4 text-center">
+            <p className="text-[12px] font-medium text-[#546658]">
+              Belum ada riwayat scan penyakit untuk lahan ini.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {diagnosisHistory.slice(0, 5).map((diag) => {
+              const isHealthy = diag.opt_id === "sehat";
+              return (
+                <div
+                  key={diag.diagnosa_id}
+                  className="flex items-center justify-between gap-3 rounded-[14px] border border-[#E2E8DF] bg-[#F6F8F4]/60 px-3 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-[12.5px] font-semibold text-[#162619]">
+                      {diag.nama_opt}
+                    </p>
+                    <p className="text-[11px] text-[#546658]">
+                      {formatShortDayMonthId(diag.tanggal.slice(0, 10))} •
+                      Keyakinan {Math.round(diag.tingkat_keyakinan * 100)}%
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+                      isHealthy
+                        ? "bg-[#E6F4EA] text-[#1E6B38]"
+                        : "bg-[#FEF3C7] text-[#B45309]"
+                    }`}
+                  >
+                    {diag.status_penanganan.replace(/_/g, " ")}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );

@@ -20,6 +20,8 @@ export default function JadwalPage() {
     lands,
     activeLandId,
     schedules,
+    dashboardWeather,
+    dashboardForecast,
     addSchedule,
     toggleScheduleStatus,
     deleteSchedule,
@@ -47,6 +49,27 @@ export default function JadwalPage() {
     return true;
   });
 
+  const aiRecommendationText = useMemo(() => {
+    const landLabel = activeLand?.name ?? "lahan Anda";
+    const rainForecast = dashboardForecast.find((f) =>
+      f.kondisi.toLowerCase().includes("hujan")
+    );
+    if (dashboardWeather) {
+      const condLower = dashboardWeather.kondisi.toLowerCase();
+      if (condLower.includes("hujan") || condLower.includes("petir")) {
+        return `BMKG mencatat ${dashboardWeather.kondisi.toLowerCase()} di ${dashboardWeather.lokasi ?? "Kab. Kuningan"} (${dashboardWeather.suhu_celcius}°C). Tunda penyemprotan di ${landLabel} dan prioritaskan pengecekan drainase.`;
+      }
+      if (rainForecast) {
+        return `${rainForecast.kondisi} diprediksi pada ${formatShortDayMonthId(rainForecast.tanggal)} di ${dashboardWeather.lokasi ?? "Kab. Kuningan"}. Jadwal perawatan ${landLabel} sebaiknya dilakukan lebih awal di pagi hari agar optimal.`;
+      }
+      if (dashboardWeather.kelembapan_persen >= 85) {
+        return `Kelembapan udara saat ini tinggi (${dashboardWeather.kelembapan_persen}%) di ${dashboardWeather.lokasi ?? "Kab. Kuningan"}. Disarankan pemantauan dini penyakit jamur pada ${landLabel}.`;
+      }
+      return `Cuaca ${dashboardWeather.kondisi.toLowerCase()} (${dashboardWeather.suhu_celcius}°C, kelembapan ${dashboardWeather.kelembapan_persen}%) di ${dashboardWeather.lokasi ?? "Kab. Kuningan"}. Kondisi cukup baik untuk perawatan rutin ${landLabel}.`;
+    }
+    return `Tambahkan jadwal perawatan ${landLabel} atau konsultasikan waktu terbaik dengan Agen AI GoTani berdasarkan prakiraan cuaca BMKG.`;
+  }, [activeLand, dashboardWeather, dashboardForecast]);
+
   const applyAiRecommendation = () => {
     const landName = activeLand?.name ?? "Lahan Aktif";
     addSchedule({
@@ -55,9 +78,9 @@ export default function JadwalPage() {
       dayNum: selectedDayNum,
       time: "07:30",
       title: `Pemantauan & Perawatan ${landName} (Rekomendasi AI)`,
-      subtitle: "Dijadwalkan pagi hari sebelum potensi hujan siang",
+      subtitle: aiRecommendationText.slice(0, 120),
       landName,
-      activityType: "Semprot Hama",
+      activityType: "Pemantauan",
       status: "Terjadwal",
       accent: "#2E9E53",
       fromAi: true,
@@ -148,9 +171,7 @@ export default function JadwalPage() {
             </h2>
           </div>
           <p className="text-[12px] leading-[18px] text-[#24472E]">
-            Hujan ringan diprediksi besok pukul 13:00. Jadwal semprot fungisida
-            Blok B sebaiknya dilakukan pagi ini pukul 07:30 agar terserap
-            optimal.
+            {aiRecommendationText}
           </p>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button

@@ -96,7 +96,7 @@ export default function LahanPage() {
           <div className="rounded-[12px] bg-white/14 px-3 py-2">
             <p className="text-[10px] text-[#C8E6D0]">{t.avgHealth}</p>
             <p className="text-[12.5px] font-semibold text-white">
-              {avgHealth}% Optimal
+              {lands.length > 0 ? `${avgHealth}%` : "—"}
             </p>
           </div>
           <div className="rounded-[12px] bg-white/14 px-3 py-2">
@@ -125,6 +125,7 @@ export default function LahanPage() {
       {/* Field Cards Grid */}
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
         {filteredLands.map((field) => {
+          const isDanger = field.statusTone === "danger";
           const isWarning = field.statusTone === "warning";
           return (
             <div
@@ -142,9 +143,11 @@ export default function LahanPage() {
                   </h3>
                   <span
                     className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-                      isWarning
-                        ? "bg-[#FEF3C7] text-[#B45309]"
-                        : "bg-[#E6F4EA] text-[#1E6B38]"
+                      isDanger
+                        ? "bg-[#FEE2E2] text-[#DC2626]"
+                        : isWarning
+                          ? "bg-[#FEF3C7] text-[#B45309]"
+                          : "bg-[#E6F4EA] text-[#1E6B38]"
                     }`}
                   >
                     {field.statusLabel}
@@ -165,7 +168,11 @@ export default function LahanPage() {
                   <div className="h-[7px] w-full overflow-hidden rounded-full bg-[#E8EEE5]">
                     <div
                       className={`h-full rounded-full transition-all duration-500 ${
-                        isWarning ? "bg-[#D97706]" : "bg-[#2E9E53]"
+                        isDanger
+                          ? "bg-[#DC2626]"
+                          : isWarning
+                            ? "bg-[#D97706]"
+                            : "bg-[#2E9E53]"
                       }`}
                       style={{ width: `${field.growthIndex}%` }}
                     />

@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 import {
@@ -25,6 +26,7 @@ import {
   updateJadwal,
   updateLahan,
   updateProfil,
+  type CatatanAktivitasItemApi,
   type CuacaHariIniApi,
   type JadwalApi,
   type LahanApi,
@@ -34,9 +36,14 @@ import {
   type RiwayatDiagnosaItemApi,
   type SumberJadwalApi,
 } from "@/api";
-
-import type { AppLang } from "@/lib/i18n";
+import {
+  addDaysIso,
+  formatShortDayMonthId,
+  formatWeekdayShortId,
+  getJakartaTodayIso,
+} from "@/lib/date";
 import { GeolocationError, requestBrowserLocation } from "@/lib/geolocation";
+import type { AppLang } from "@/lib/i18n";
 
 export interface LandItem {
   id: string;
@@ -64,6 +71,7 @@ export interface LandItem {
   temp: string;
   nutrition: string;
   weeklyTrend: number[];
+  weeklyLabels: string[];
   aiMonitoring: boolean;
 }
 
@@ -73,7 +81,7 @@ export interface ScheduleItem {
   id: string;
   lahanId?: string;
   tanggal?: string;
-  dayNum: string; // "09" .. "14"
+  dayNum: string;
   time: string;
   title: string;
   subtitle: string;
@@ -118,248 +126,57 @@ export interface FarmerProfile {
   scanCount: number;
 }
 
+export interface UserPreferences {
+  proactiveMode: boolean;
+  autoWeather: boolean;
+  earlyPestAlert: boolean;
+  sundaVoice: boolean;
+  rainAlert: boolean;
+  dataSaver: boolean;
+  voiceReply: boolean;
+}
+
 interface GoTaniState {
   language: AppLang;
   farmer: FarmerProfile;
   lands: LandItem[];
   activeLandId: string;
   schedules: ScheduleItem[];
-  notifications: NotifItem[];
   agentLogs: AgentLogItem[];
-  proactiveMode: boolean;
+  preferences: UserPreferences;
 }
 
-const DEFAULT_STATE: GoTaniState = {
-  language: "id",
-  farmer: {
-    name: "Pak Asep",
-    shortName: "Asep",
-    initials: "PA",
-    location: "Kab. Kuningan, Jawa Barat",
-    phone: "812-3456-7890",
-    scanCount: 12,
-  },
-  activeLandId: "blok-a",
+const DEFAULT_PREFERENCES: UserPreferences = {
   proactiveMode: true,
-  lands: [
-    {
-      id: "blok-a",
-      name: "Blok A - Padi",
-      commodity: "Padi",
-      variety: "Ciherang",
-      area: "1.2 Ha",
-      location: "Kuningan, Kab. Kuningan",
-      kodeAdm4: "32.08.09.1002",
-      phase: "Vegetatif (H-42)",
-      dayCount: 42,
-      totalDays: 105,
-      healthScore: 94,
-      growthIndex: 71,
-      statusLabel: "Sehat 94%",
-      statusTone: "healthy",
-      footerNote: "Panen ~63 hari lagi",
-      humidity: "71%",
-      pestRisk: "Rendah",
-      temp: "24.5°C",
-      nutrition: "Optimal",
-      weeklyTrend: [64, 66, 68, 67, 72, 70, 71],
-      aiMonitoring: true,
-    },
-    {
-      id: "blok-b",
-      name: "Blok B - Cabai",
-      commodity: "Cabai",
-      variety: "Rawit Merah",
-      area: "0.6 Ha",
-      location: "Cigugur, Kab. Kuningan",
-      kodeAdm4: "32.08.18.1001",
-      phase: "Berbunga (H-28)",
-      dayCount: 28,
-      totalDays: 90,
-      healthScore: 76,
-      growthIndex: 42,
-      statusLabel: "Perlu Siram",
-      statusTone: "warning",
-      footerNote: "Agen AI: Bercak daun tahap awal",
-      humidity: "48%",
-      pestRisk: "Sedang",
-      temp: "26.1°C",
-      nutrition: "Cukup",
-      weeklyTrend: [58, 55, 52, 49, 46, 44, 42],
-      aiMonitoring: true,
-    },
-  ],
-  schedules: [
-    {
-      id: "s-09-1",
-      dayNum: "09",
-      time: "07:00",
-      title: "Pengecekan Saluran Irigasi",
-      subtitle: "Blok A - Padi Ciherang",
-      landName: "Blok A - Padi",
-      activityType: "Penyiraman",
-      status: "Selesai",
-      accent: "#2E9E53",
-    },
-    {
-      id: "s-10-1",
-      dayNum: "10",
-      time: "08:00",
-      title: "Penyiangan Gulma Ringan",
-      subtitle: "Blok B - Cabai Rawit Merah",
-      landName: "Blok B - Cabai",
-      activityType: "Pemeliharaan",
-      status: "Selesai",
-      accent: "#2E9E53",
-    },
-    {
-      id: "s-11-1",
-      dayNum: "11",
-      time: "07:30",
-      title: "Semprot Fungisida Nabati",
-      subtitle: "Blok B - Cabai Rawit Merah",
-      landName: "Blok B - Cabai",
-      activityType: "Semprot Hama",
-      status: "Selesai",
-      accent: "#2E9E53",
-    },
-    {
-      id: "s-11-2",
-      dayNum: "11",
-      time: "10:00",
-      title: "Siram Lahan Blok B",
-      subtitle: "10:00 WIB, Agen AI deteksi 3 hari kering",
-      landName: "Blok B - Cabai",
-      activityType: "Penyiraman",
-      status: "Berjalan",
-      accent: "#0284C7",
-      fromAi: true,
-    },
-    {
-      id: "s-11-3",
-      dayNum: "11",
-      time: "15:30",
-      title: "Pemupukan NPK Susulan",
-      subtitle: "Blok A - Padi Ciherang",
-      landName: "Blok A - Padi",
-      activityType: "Pemupukan",
-      status: "Terjadwal",
-      accent: "#D97706",
-    },
-    {
-      id: "s-12-1",
-      dayNum: "12",
-      time: "07:30",
-      title: "Pemantauan Ulang Bercak Daun",
-      subtitle: "Blok B - Cabai Rawit Merah",
-      landName: "Blok B - Cabai",
-      activityType: "Pemantauan",
-      status: "Terjadwal",
-      accent: "#0284C7",
-      fromAi: true,
-    },
-    {
-      id: "s-13-1",
-      dayNum: "13",
-      time: "08:00",
-      title: "Cek Kelembapan Pasca Hujan",
-      subtitle: "Blok A - Padi Ciherang",
-      landName: "Blok A - Padi",
-      activityType: "Pemantauan",
-      status: "Terjadwal",
-      accent: "#2E9E53",
-    },
-    {
-      id: "s-14-1",
-      dayNum: "14",
-      time: "07:00",
-      title: "Pemupukan Organik Cair",
-      subtitle: "Blok A & Blok B",
-      landName: "Blok A - Padi",
-      activityType: "Pemupukan",
-      status: "Terjadwal",
-      accent: "#D97706",
-    },
-  ],
-  notifications: [
-    {
-      id: "n1",
-      group: "Hari Ini",
-      category: "peringatan",
-      title: "Peringatan Hujan Besok Siang",
-      desc: "BMKG memprediksi hujan 80% besok pukul 13:00 WIB. Agen AI menyarankan semprot maju pagi ini.",
-      time: "10 menit lalu",
-      unread: true,
-      ctaLabel: "Lihat Rencana Agen AI",
-      ctaHref: "/asisten",
-      iconBg: "bg-[#FEF3C7]",
-      iconColor: "text-[#D97706]",
-      iconType: "rain",
-    },
-    {
-      id: "n2",
-      group: "Hari Ini",
-      category: "peringatan",
-      title: "Risiko Bercak Daun Blok B",
-      desc: "Hasil scan terakhir mendeteksi infeksi awal Cercospora pada Cabai Rawit Merah.",
-      time: "1 jam lalu",
-      unread: true,
-      ctaLabel: "Buka Hasil Scan",
-      ctaHref: "/scan",
-      iconBg: "bg-[#FEE2E2]",
-      iconColor: "text-[#DC2626]",
-      iconType: "alert",
-    },
-    {
-      id: "n3",
-      group: "Kemarin",
-      category: "agen",
-      title: "Jadwal Pemupukan NPK Diperbarui",
-      desc: "Agen AI GoTani menyesuaikan jadwal susulan Blok A.",
-      time: "Kemarin, 16:20 WIB",
-      unread: false,
-      ctaHref: "/jadwal",
-      iconBg: "bg-[#E6F4EA]",
-      iconColor: "text-[#1E6B38]",
-      iconType: "leaf",
-    },
-    {
-      id: "n4",
-      group: "Kemarin",
-      category: "agen",
-      title: "Prediksi 3 Hari Tanpa Hujan",
-      desc: "Disarankan penyiraman pagi di Blok B agar kelembapan terjaga.",
-      time: "Kemarin, 08:00 WIB",
-      unread: false,
-      ctaHref: "/jadwal",
-      iconBg: "bg-[#E0F2FE]",
-      iconColor: "text-[#0284C7]",
-      iconType: "water",
-    },
-  ],
-  agentLogs: [
-    {
-      id: "log-1",
-      title: "Jadwal Semprot Blok B Dimajukan",
-      time: "Hari ini, 07:10 WIB",
-      status: "Selesai",
-    },
-    {
-      id: "log-2",
-      title: "Rekomendasi Dosis Pupuk NPK",
-      time: "Kemarin, 16:20 WIB",
-      status: "Disetujui",
-    },
-  ],
+  autoWeather: true,
+  earlyPestAlert: true,
+  sundaVoice: true,
+  rainAlert: true,
+  dataSaver: true,
+  voiceReply: true,
 };
 
-const STORAGE_KEY = "gotani_interactive_state_v1";
+const INITIAL_STATE: GoTaniState = {
+  language: "id",
+  farmer: {
+    name: "Petani GoTani",
+    shortName: "Petani",
+    initials: "GT",
+    location: "Kab. Kuningan, Jawa Barat",
+    phone: "",
+    scanCount: 0,
+  },
+  activeLandId: "",
+  lands: [],
+  schedules: [],
+  agentLogs: [],
+  preferences: DEFAULT_PREFERENCES,
+};
+
+const PREFS_STORAGE_KEY = "gotani_user_prefs_v1";
+const READ_NOTIFS_STORAGE_KEY = "gotani_read_notifs_v1";
 const GPS_PROMPTED_KEY = "gotani_gps_prompted_v1";
 const DEFAULT_KUNINGAN_ADM4 = "32.08.09.1002";
-
-function formatTodayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 function parseAreaToM2(area: string): number {
   const normalized = area.replace(",", ".").toLowerCase();
@@ -374,11 +191,15 @@ function parseAreaToM2(area: string): number {
 function mapActivityTypeToApi(activityType: string): string {
   const lower = activityType.toLowerCase();
   if (lower.includes("pupuk")) return "pemupukan";
-  if (lower.includes("siram") || lower.includes("air") || lower.includes("irigasi")) {
+  if (
+    lower.includes("siram") ||
+    lower.includes("air") ||
+    lower.includes("irigasi")
+  ) {
     return "pengairan";
   }
   if (lower.includes("semprot") || lower.includes("hama") || lower.includes("opt")) {
-    return "pengendalian_opt";
+    return "penyemprotan";
   }
   if (lower.includes("panen")) return "panen";
   if (lower.includes("pantau") || lower.includes("cek")) return "pemantauan";
@@ -391,6 +212,7 @@ function mapApiActivityToUi(jenis: string): string {
       return "Pemupukan";
     case "pengairan":
       return "Penyiraman";
+    case "penyemprotan":
     case "pengendalian_opt":
       return "Semprot Hama";
     case "pemantauan":
@@ -400,6 +222,123 @@ function mapApiActivityToUi(jenis: string): string {
     default:
       return "Pemeliharaan";
   }
+}
+
+function buildLast7DaysMeta(): { dates: string[]; labels: string[] } {
+  const todayIso = getJakartaTodayIso();
+  const dates: string[] = [];
+  const labels: string[] = [];
+  for (let offset = -6; offset <= 0; offset += 1) {
+    const iso = addDaysIso(todayIso, offset);
+    dates.push(iso);
+    labels.push(formatWeekdayShortId(iso));
+  }
+  return { dates, labels };
+}
+
+function computeLandHealth(
+  dayCount: number,
+  diagnoses: RiwayatDiagnosaItemApi[],
+  logs: CatatanAktivitasItemApi[],
+  weather: CuacaHariIniApi | null
+): Pick<
+  LandItem,
+  | "healthScore"
+  | "pestRisk"
+  | "nutrition"
+  | "statusLabel"
+  | "statusTone"
+  | "weeklyTrend"
+  | "weeklyLabels"
+> {
+  const { dates, labels } = buildLast7DaysMeta();
+  const activeIssues = diagnoses.filter(
+    (d) => d.opt_id !== "sehat" && d.status_penanganan !== "selesai"
+  );
+  const latestIssue = activeIssues[0] ?? null;
+
+  let baseScore = 94;
+  if (latestIssue) {
+    baseScore = Math.max(
+      48,
+      Math.round(92 - latestIssue.tingkat_keyakinan * 34)
+    );
+  }
+  if (weather && weather.kelembapan_persen >= 90) {
+    baseScore = Math.max(45, baseScore - 3);
+  }
+  const hasFertilizationLog = logs.some(
+    (l) => l.jenis_aktivitas === "pemupukan"
+  );
+  if (hasFertilizationLog) {
+    baseScore = Math.min(98, baseScore + 2);
+  }
+
+  let pestRisk = "Rendah";
+  if (latestIssue && latestIssue.tingkat_keyakinan >= 0.75) {
+    pestRisk = "Tinggi";
+  } else if (latestIssue || (weather && weather.kelembapan_persen >= 85)) {
+    pestRisk = "Sedang";
+  }
+
+  let nutrition = "Optimal";
+  if (!hasFertilizationLog && dayCount >= 25) {
+    nutrition = "Perlu Cek";
+  } else if (!hasFertilizationLog) {
+    nutrition = "Cukup";
+  }
+
+  let statusLabel = `Sehat ${baseScore}%`;
+  let statusTone: "healthy" | "warning" | "danger" = "healthy";
+  if (latestIssue) {
+    statusLabel = latestIssue.nama_opt;
+    statusTone = latestIssue.tingkat_keyakinan >= 0.75 ? "danger" : "warning";
+  } else if (weather && weather.kelembapan_persen >= 88) {
+    statusLabel = "Pantau Kelembapan";
+    statusTone = "warning";
+  }
+
+  // Bangun tren 7 hari berdasarkan tanggal riwayat diagnosa & aktivitas aktual
+  const diagByDate = new Map<string, RiwayatDiagnosaItemApi[]>();
+  for (const d of diagnoses) {
+    const key = d.tanggal.slice(0, 10);
+    const list = diagByDate.get(key) ?? [];
+    list.push(d);
+    diagByDate.set(key, list);
+  }
+  const logDates = new Set(logs.map((l) => l.tanggal.slice(0, 10)));
+
+  let running = Math.min(96, baseScore + (latestIssue ? 8 : 0));
+  const weeklyTrend = dates.map((iso, idx) => {
+    const dayDiags = diagByDate.get(iso) ?? [];
+    for (const d of dayDiags) {
+      if (d.opt_id === "sehat") {
+        running = Math.min(98, running + 4);
+      } else {
+        running = Math.max(
+          45,
+          Math.round(90 - d.tingkat_keyakinan * 32)
+        );
+      }
+    }
+    if (logDates.has(iso)) {
+      running = Math.min(98, running + 3);
+    }
+    if (idx === dates.length - 1) {
+      return baseScore;
+    }
+    return running;
+  });
+
+  return {
+    healthScore: baseScore,
+    pestRisk,
+    nutrition,
+    statusLabel,
+    statusTone,
+    weeklyTrend,
+    weeklyLabels: labels,
+  };
 }
 
 function mapLahanApiToUi(lahan: LahanApi): LandItem {
@@ -412,6 +351,7 @@ function mapLahanApiToUi(lahan: LahanApi): LandItem {
   const dayCount = Math.max(0, lahan.usia_hst ?? 0);
   const totalDays = 105;
   const remaining = Math.max(0, totalDays - dayCount);
+  const { labels } = buildLast7DaysMeta();
 
   return {
     id: lahan.lahan_id,
@@ -424,21 +364,30 @@ function mapLahanApiToUi(lahan: LahanApi): LandItem {
       .filter(Boolean)
       .join(", "),
     kodeAdm4: lahan.kode_adm4,
+    kecamatan: lahan.kecamatan,
+    desa: lahan.desa,
+    lat: lahan.lat,
+    lon: lahan.lon,
+    startDate: lahan.tanggal_mulai_tanam,
     phase: `${faseLabel} (H-${dayCount})`,
     dayCount,
     totalDays,
-    healthScore: 92,
-    growthIndex: Math.min(100, Math.max(15, Math.round((dayCount / totalDays) * 100))),
+    healthScore: 94,
+    growthIndex: Math.min(
+      100,
+      Math.max(10, Math.round((dayCount / totalDays) * 100))
+    ),
     statusLabel: "Aktif Dipantau",
     statusTone: "healthy",
     footerNote: lahan.estimasi_panen
       ? `Estimasi panen ${lahan.estimasi_panen} (~${remaining} hari)`
       : `Panen ~${remaining} hari lagi`,
-    humidity: "-",
+    humidity: "—",
     pestRisk: "Rendah",
-    temp: "-",
-    nutrition: "Optimal",
-    weeklyTrend: [66, 68, 70, 71, 72, 74, 75],
+    temp: "—",
+    nutrition: dayCount >= 25 ? "Perlu Cek" : "Cukup",
+    weeklyTrend: [90, 91, 92, 92, 93, 93, 94],
+    weeklyLabels: labels,
     aiMonitoring: true,
   };
 }
@@ -448,9 +397,13 @@ function mapJadwalApiToUi(
   landsById: Map<string, LandItem>
 ): ScheduleItem {
   const landName = landsById.get(item.lahan_id)?.name ?? "Lahan Saya";
-  const dayNum = item.tanggal ? item.tanggal.slice(8, 10) : "11";
+  const todayIso = getJakartaTodayIso();
+  const tanggal = item.tanggal || todayIso;
+  const dayNum = tanggal.slice(8, 10);
   const fromAi =
-    item.sumber === "diagnosa_ai" || item.sumber === "asisten_ai";
+    item.sumber === "diagnosa_ai" ||
+    item.sumber === "asisten_ai" ||
+    item.sumber === "asisten_chat";
   const accent =
     item.prioritas === "tinggi"
       ? "#DC2626"
@@ -463,11 +416,11 @@ function mapJadwalApiToUi(
   return {
     id: item.jadwal_id,
     lahanId: item.lahan_id,
-    tanggal: item.tanggal,
+    tanggal,
     dayNum,
     time: "07:30",
     title: item.aktivitas,
-    subtitle: item.catatan || `${landName} • ${item.tanggal}`,
+    subtitle: item.catatan || `${landName} • ${formatShortDayMonthId(tanggal)}`,
     landName,
     activityType: mapApiActivityToUi(item.jenis_aktivitas),
     status: item.status_selesai ? "Selesai" : "Terjadwal",
@@ -480,10 +433,12 @@ function mapJadwalApiToUi(
 }
 
 interface GoTaniContextValue extends GoTaniState {
+  notifications: NotifItem[];
   unreadCount: number;
-  apiMode: "live" | "demo";
+  apiMode: "live" | "offline";
   isSyncing: boolean;
   gpsStatus: "idle" | "loading" | "granted" | "denied" | "error";
+  proactiveMode: boolean;
   dashboardWeather: CuacaHariIniApi | null;
   dashboardForecast: PrakiraanMendatangApi[];
   diagnosisHistory: RiwayatDiagnosaItemApi[];
@@ -497,12 +452,14 @@ interface GoTaniContextValue extends GoTaniState {
   setLanguage: (lang: AppLang) => void;
   setActiveLandId: (id: string) => void;
   setProactiveMode: (val: boolean) => void;
+  updatePreferences: (patch: Partial<UserPreferences>) => void;
   updateFarmer: (patch: Partial<FarmerProfile>) => void;
   addLand: (
     land: Omit<
       LandItem,
       | "id"
       | "weeklyTrend"
+      | "weeklyLabels"
       | "humidity"
       | "pestRisk"
       | "temp"
@@ -533,15 +490,14 @@ interface GoTaniContextValue extends GoTaniState {
     notifDesc?: string
   ) => void;
   incrementScanCount: () => void;
-  resetDemo: () => void;
 }
 
 const GoTaniContext = createContext<GoTaniContextValue | null>(null);
 
 export function GoTaniProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<GoTaniState>(DEFAULT_STATE);
+  const [state, setState] = useState<GoTaniState>(INITIAL_STATE);
   const [hydrated, setHydrated] = useState(false);
-  const [apiMode, setApiMode] = useState<"live" | "demo">("demo");
+  const [apiMode, setApiMode] = useState<"live" | "offline">("offline");
   const [isSyncing, setIsSyncing] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<
     "idle" | "loading" | "granted" | "denied" | "error"
@@ -554,6 +510,59 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   const [diagnosisHistory, setDiagnosisHistory] = useState<
     RiwayatDiagnosaItemApi[]
   >([]);
+  const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
+  const [runtimeNotifications, setRuntimeNotifications] = useState<NotifItem[]>(
+    []
+  );
+
+  // Hydrate preferensi & status baca notifikasi dari localStorage
+  useEffect(() => {
+    try {
+      const savedPrefs = window.localStorage.getItem(PREFS_STORAGE_KEY);
+      if (savedPrefs) {
+        const parsed = JSON.parse(savedPrefs) as Partial<UserPreferences>;
+        setState((prev) => ({
+          ...prev,
+          preferences: { ...prev.preferences, ...parsed },
+        }));
+      }
+      const savedRead = window.localStorage.getItem(READ_NOTIFS_STORAGE_KEY);
+      if (savedRead) {
+        const parsed = JSON.parse(savedRead) as unknown;
+        if (Array.isArray(parsed)) {
+          setReadNotifIds(parsed.filter((x): x is string => typeof x === "string"));
+        }
+      }
+    } catch {
+      // Abaikan jika storage tidak tersedia
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(
+        PREFS_STORAGE_KEY,
+        JSON.stringify(state.preferences)
+      );
+    } catch {
+      // Abaikan error quota
+    }
+  }, [state.preferences, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(
+        READ_NOTIFS_STORAGE_KEY,
+        JSON.stringify(readNotifIds)
+      );
+    } catch {
+      // Abaikan error quota
+    }
+  }, [readNotifIds, hydrated]);
 
   const syncKuninganWeather = useCallback(
     async (kodeAdm4?: string, targetLandId?: string) => {
@@ -578,7 +587,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
           }));
         }
       } catch {
-        // Backend offline; keep existing weather or demo fallback
+        // Backend tidak terjangkau
       }
     },
     []
@@ -634,67 +643,87 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     }
   }, [syncKuninganWeather]);
 
-  const syncLandTelemetry = useCallback(async (lahanId: string, fallbackAdm4?: string) => {
-    if (!isUuid(lahanId)) return;
+  const syncLandTelemetry = useCallback(
+    async (lahanId: string, fallbackAdm4?: string) => {
+      if (!isUuid(lahanId)) return;
 
-    const [dashboardRes, riwayatRes] = await Promise.allSettled([
-      getDashboard(lahanId),
-      getRiwayat(lahanId, 20),
-    ]);
+      const [dashboardRes, riwayatRes] = await Promise.allSettled([
+        getDashboard(lahanId),
+        getRiwayat(lahanId, 20),
+      ]);
 
-    if (dashboardRes.status === "fulfilled") {
-      const dash = dashboardRes.value;
-      if (dash.cuaca_hari_ini) {
-        setDashboardWeather(dash.cuaca_hari_ini);
-        setDashboardForecast(dash.prakiraan_mendatang ?? []);
-
-        const w = dash.cuaca_hari_ini;
-        setState((prev) => ({
-          ...prev,
-          lands: prev.lands.map((land) =>
-            land.id === lahanId
-              ? {
-                  ...land,
-                  temp: `${w.suhu_celcius}°C`,
-                  humidity: `${w.kelembapan_persen}%`,
-                  footerNote: w.peringatan_ai || land.footerNote,
-                }
-              : land
-          ),
-        }));
+      let latestWeather: CuacaHariIniApi | null = null;
+      if (dashboardRes.status === "fulfilled") {
+        const dash = dashboardRes.value;
+        if (dash.cuaca_hari_ini) {
+          latestWeather = dash.cuaca_hari_ini;
+          setDashboardWeather(dash.cuaca_hari_ini);
+          setDashboardForecast(dash.prakiraan_mendatang ?? []);
+        } else {
+          await syncKuninganWeather(fallbackAdm4, lahanId);
+        }
       } else {
         await syncKuninganWeather(fallbackAdm4, lahanId);
       }
-    } else {
-      await syncKuninganWeather(fallbackAdm4, lahanId);
-    }
 
-    if (riwayatRes.status === "fulfilled") {
-      const riwayat = riwayatRes.value;
-      setDiagnosisHistory(riwayat.riwayat_diagnosa ?? []);
+      const diagnoses =
+        riwayatRes.status === "fulfilled"
+          ? (riwayatRes.value.riwayat_diagnosa ?? [])
+          : [];
+      const activityLogs =
+        riwayatRes.status === "fulfilled"
+          ? (riwayatRes.value.catatan_pupuk_aktivitas ?? [])
+          : [];
+
+      if (riwayatRes.status === "fulfilled") {
+        setDiagnosisHistory(diagnoses);
+      }
+
       setState((prev) => ({
         ...prev,
         farmer: {
           ...prev.farmer,
-          scanCount: riwayat.riwayat_diagnosa?.length ?? prev.farmer.scanCount,
+          scanCount:
+            riwayatRes.status === "fulfilled"
+              ? diagnoses.length
+              : prev.farmer.scanCount,
         },
         agentLogs:
-          riwayat.catatan_pupuk_aktivitas?.length > 0
-            ? riwayat.catatan_pupuk_aktivitas.map((log) => ({
+          riwayatRes.status === "fulfilled"
+            ? activityLogs.map((log) => ({
                 id: log.log_id,
                 title: log.judul,
-                time: log.tanggal,
+                time: formatShortDayMonthId(log.tanggal),
                 status: "Selesai" as const,
               }))
             : prev.agentLogs,
+        lands: prev.lands.map((land) => {
+          if (land.id !== lahanId) return land;
+          const computed = computeLandHealth(
+            land.dayCount,
+            diagnoses,
+            activityLogs,
+            latestWeather
+          );
+          return {
+            ...land,
+            ...computed,
+            temp: latestWeather ? `${latestWeather.suhu_celcius}°C` : land.temp,
+            humidity: latestWeather
+              ? `${latestWeather.kelembapan_persen}%`
+              : land.humidity,
+            footerNote: latestWeather?.peringatan_ai || land.footerNote,
+          };
+        }),
       }));
-    }
-  }, [syncKuninganWeather]);
+    },
+    [syncKuninganWeather]
+  );
 
   const refreshFromApi = useCallback(async () => {
     const token = await getAccessToken();
     if (!token) {
-      setApiMode("demo");
+      setApiMode("offline");
       await syncKuninganWeather(DEFAULT_KUNINGAN_ADM4);
       return;
     }
@@ -713,30 +742,27 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         jadwalRes.status === "fulfilled";
 
       if (!anySuccess) {
-        setApiMode("demo");
+        setApiMode("offline");
         await syncKuninganWeather(DEFAULT_KUNINGAN_ADM4);
         return;
       }
 
       setApiMode("live");
 
-      let mappedLands: LandItem[] = [];
-      let nextActiveLandId: string | null = null;
-      let nextActiveAdm4: string | undefined;
-
-      if (lahanRes.status === "fulfilled" && lahanRes.value.length > 0) {
-        mappedLands = lahanRes.value.map(mapLahanApiToUi);
-        nextActiveLandId = mappedLands[0].id;
-        nextActiveAdm4 = mappedLands[0].kodeAdm4;
-      }
-
+      const mappedLands: LandItem[] =
+        lahanRes.status === "fulfilled"
+          ? lahanRes.value.map(mapLahanApiToUi)
+          : [];
       const landsById = new Map(mappedLands.map((l) => [l.id, l]));
+
+      let chosenLandId = "";
+      let chosenAdm4: string | undefined;
 
       setState((prev) => {
         const nextFarmer = { ...prev.farmer };
         if (profilRes.status === "fulfilled") {
           const p = profilRes.value;
-          const name = p.nama_lengkap || prev.farmer.name;
+          const name = p.nama_lengkap || "Petani GoTani";
           const parts = name.trim().split(/\s+/);
           nextFarmer.name = name;
           nextFarmer.shortName =
@@ -746,27 +772,28 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
               .slice(0, 2)
               .map((w) => w[0]?.toUpperCase() ?? "")
               .join("") || "GT";
-          if (p.nomor_telepon) {
-            nextFarmer.phone = p.nomor_telepon;
-          }
+          nextFarmer.phone = p.nomor_telepon ?? "";
         }
 
-        const nextLands = mappedLands.length > 0 ? mappedLands : prev.lands;
         const resolvedActiveId =
           mappedLands.length > 0
             ? mappedLands.some((l) => l.id === prev.activeLandId)
               ? prev.activeLandId
               : mappedLands[0].id
-            : prev.activeLandId;
+            : "";
 
-        if (mappedLands.length > 0 && mappedLands[0].location) {
-          nextFarmer.location = mappedLands[0].location;
+        chosenLandId = resolvedActiveId;
+        const activeLandObj = mappedLands.find((l) => l.id === resolvedActiveId);
+        chosenAdm4 = activeLandObj?.kodeAdm4;
+
+        if (activeLandObj?.location) {
+          nextFarmer.location = activeLandObj.location;
         }
 
         const nextSchedules =
           jadwalRes.status === "fulfilled"
             ? jadwalRes.value.map((j) => mapJadwalApiToUi(j, landsById))
-            : prev.schedules;
+            : [];
 
         return {
           ...prev,
@@ -775,38 +802,25 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
               ? profilRes.value.bahasa
               : prev.language,
           farmer: nextFarmer,
-          lands: nextLands,
+          lands: mappedLands,
           activeLandId: resolvedActiveId,
           schedules: nextSchedules,
         };
       });
 
-      if (nextActiveLandId) {
-        await syncLandTelemetry(nextActiveLandId, nextActiveAdm4);
+      if (chosenLandId) {
+        await syncLandTelemetry(chosenLandId, chosenAdm4);
       } else {
+        setDiagnosisHistory([]);
         await syncKuninganWeather(DEFAULT_KUNINGAN_ADM4);
       }
     } catch {
-      setApiMode("demo");
+      setApiMode("offline");
       await syncKuninganWeather(DEFAULT_KUNINGAN_ADM4);
     } finally {
       setIsSyncing(false);
     }
   }, [syncLandTelemetry, syncKuninganWeather]);
-
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Partial<GoTaniState>;
-        setState((prev) => ({ ...prev, ...parsed }));
-      }
-    } catch {
-      // Ignore storage errors
-    } finally {
-      setHydrated(true);
-    }
-  }, []);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -822,26 +836,149 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   }, [hydrated, detectLocationWeather]);
 
   useEffect(() => {
-    if (!hydrated || apiMode === "live") return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [state, hydrated, apiMode]);
-
-  useEffect(() => {
     if (typeof document !== "undefined") {
       document.documentElement.lang = state.language;
     }
   }, [state.language]);
 
-  const unreadCount = state.notifications.filter((n) => n.unread).length;
+  // Bangun daftar notifikasi asli secara dinamis dari BMKG, diagnosa, jadwal, dan log aktivitas
+  const notifications = useMemo<NotifItem[]>(() => {
+    const readSet = new Set(readNotifIds);
+    const items: NotifItem[] = [];
+    const todayIso = getJakartaTodayIso();
+    const activeLand =
+      state.lands.find((l) => l.id === state.activeLandId) ?? state.lands[0];
+
+    // 1. Peringatan cuaca live BMKG (hujan / kelembapan tinggi)
+    if (dashboardWeather) {
+      const condLower = dashboardWeather.kondisi.toLowerCase();
+      const forecastRain = dashboardForecast.find((f) =>
+        f.kondisi.toLowerCase().includes("hujan")
+      );
+      if (condLower.includes("hujan") || condLower.includes("petir")) {
+        const id = `weather-now-${todayIso}-${dashboardWeather.kondisi}`;
+        items.push({
+          id,
+          group: "Hari Ini",
+          category: "peringatan",
+          title: `Cuaca ${dashboardWeather.kondisi} di ${dashboardWeather.lokasi ?? "Kab. Kuningan"}`,
+          desc:
+            dashboardWeather.peringatan_ai ||
+            `Suhu ${dashboardWeather.suhu_celcius}°C, kelembapan ${dashboardWeather.kelembapan_persen}%. Tunda penyemprotan hingga cuaca reda.`,
+          time: "Live BMKG",
+          unread: !readSet.has(id),
+          ctaLabel: "Buka Agen AI",
+          ctaHref: "/asisten",
+          iconBg: "bg-[#FEF3C7]",
+          iconColor: "text-[#D97706]",
+          iconType: "rain",
+        });
+      } else if (forecastRain) {
+        const id = `weather-fc-${forecastRain.tanggal}`;
+        items.push({
+          id,
+          group: "Hari Ini",
+          category: "peringatan",
+          title: `Prakiraan ${forecastRain.kondisi} (${formatShortDayMonthId(forecastRain.tanggal)})`,
+          desc: `BMKG memprediksi ${forecastRain.kondisi.toLowerCase()} dengan suhu ${Math.round(forecastRain.suhu_min_celcius)}°–${Math.round(forecastRain.suhu_max_celcius)}°C. Pertimbangkan jadwal semprot/pemupukan lebih awal.`,
+          time: "Prakiraan BMKG",
+          unread: !readSet.has(id),
+          ctaLabel: "Atur Jadwal",
+          ctaHref: "/jadwal",
+          iconBg: "bg-[#FEF3C7]",
+          iconColor: "text-[#D97706]",
+          iconType: "rain",
+        });
+      } else if (dashboardWeather.kelembapan_persen >= 85) {
+        const id = `weather-hum-${todayIso}`;
+        items.push({
+          id,
+          group: "Hari Ini",
+          category: "peringatan",
+          title: `Kelembapan Tinggi (${dashboardWeather.kelembapan_persen}%)`,
+          desc:
+            dashboardWeather.peringatan_ai ||
+            "Kelembapan tinggi meningkatkan risiko penyakit jamur pada padi. Pantau bercak daun secara rutin.",
+          time: "Live BMKG",
+          unread: !readSet.has(id),
+          ctaLabel: "Scan Daun",
+          ctaHref: "/scan",
+          iconBg: "bg-[#E0F2FE]",
+          iconColor: "text-[#0284C7]",
+          iconType: "water",
+        });
+      }
+    }
+
+    // 2. Notifikasi dari hasil diagnosa penyakit/hama asli di Supabase
+    for (const diag of diagnosisHistory.slice(0, 3)) {
+      if (diag.opt_id === "sehat") continue;
+      const diagDate = diag.tanggal.slice(0, 10);
+      const id = `diag-${diag.diagnosa_id}`;
+      items.push({
+        id,
+        group: diagDate === todayIso ? "Hari Ini" : "Kemarin",
+        category: "peringatan",
+        title: `Terdeteksi ${diag.nama_opt}${activeLand ? ` — ${activeLand.name}` : ""}`,
+        desc: `Hasil scan AI (${Math.round(diag.tingkat_keyakinan * 100)}% keyakinan, status: ${diag.status_penanganan.replace(/_/g, " ")}).`,
+        time: formatShortDayMonthId(diagDate),
+        unread: !readSet.has(id),
+        ctaLabel: "Lihat Analisis",
+        ctaHref: "/analisis",
+        iconBg: "bg-[#FEE2E2]",
+        iconColor: "text-[#DC2626]",
+        iconType: "alert",
+      });
+    }
+
+    // 3. Pengingat jadwal perawatan aktif hari ini / mendatang
+    const upcomingSchedules = state.schedules
+      .filter((s) => s.status !== "Selesai" && (s.tanggal ?? todayIso) >= todayIso)
+      .slice(0, 3);
+    for (const sched of upcomingSchedules) {
+      const schedDate = sched.tanggal ?? todayIso;
+      const id = `sched-${sched.id}`;
+      items.push({
+        id,
+        group: "Hari Ini",
+        category: "agen",
+        title: `Jadwal: ${sched.title}`,
+        desc: `${sched.landName} • ${schedDate === todayIso ? "Hari ini" : formatShortDayMonthId(schedDate)} pukul ${sched.time} WIB.`,
+        time: schedDate === todayIso ? "Hari ini" : formatShortDayMonthId(schedDate),
+        unread: !readSet.has(id),
+        ctaLabel: "Buka Jadwal",
+        ctaHref: "/jadwal",
+        iconBg: "bg-[#E6F4EA]",
+        iconColor: "text-[#1E6B38]",
+        iconType: "leaf",
+      });
+    }
+
+    // 4. Notifikasi runtime selama sesi aktif (mis. jadwal baru disetujui)
+    for (const rn of runtimeNotifications) {
+      items.unshift({
+        ...rn,
+        unread: !readSet.has(rn.id),
+      });
+    }
+
+    return items;
+  }, [
+    readNotifIds,
+    dashboardWeather,
+    dashboardForecast,
+    diagnosisHistory,
+    state.schedules,
+    state.lands,
+    state.activeLandId,
+    runtimeNotifications,
+  ]);
+
+  const unreadCount = notifications.filter((n) => n.unread).length;
 
   const setLanguage = (lang: AppLang) => {
     setState((prev) => ({ ...prev, language: lang }));
     if (apiMode === "live") {
-      // Backend kontrak v1.2 menerima "id" | "en", untuk "su" (Sunda Kuningan) tetap simpan "id" di server
       void updateProfil({ bahasa: lang === "en" ? "en" : "id" }).catch(() => {});
     }
   };
@@ -856,15 +993,23 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const setProactiveMode = (val: boolean) =>
-    setState((prev) => ({ ...prev, proactiveMode: val }));
+  const updatePreferences = (patch: Partial<UserPreferences>) => {
+    setState((prev) => ({
+      ...prev,
+      preferences: { ...prev.preferences, ...patch },
+    }));
+  };
+
+  const setProactiveMode = (val: boolean) => {
+    updatePreferences({ proactiveMode: val });
+  };
 
   const updateFarmer = (patch: Partial<FarmerProfile>) => {
     setState((prev) => {
       const name = patch.name ?? prev.farmer.name;
       const parts = name.trim().split(/\s+/);
       const shortName =
-        parts.length > 1 ? parts[parts.length - 1] : parts[0] || "Asep";
+        parts.length > 1 ? parts[parts.length - 1] : parts[0] || "Petani";
       const initials = parts
         .slice(0, 2)
         .map((p) => p[0]?.toUpperCase() ?? "")
@@ -875,7 +1020,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
           ...prev.farmer,
           ...patch,
           shortName: patch.shortName ?? shortName,
-          initials: patch.initials ?? (initials || "PA"),
+          initials: patch.initials ?? (initials || "GT"),
         },
       };
     });
@@ -889,34 +1034,42 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addLand: GoTaniContextValue["addLand"] = (input) => {
-    const id = `lahan-${Date.now()}`;
+    const tempId = `lahan-${Date.now()}`;
+    const { labels } = buildLast7DaysMeta();
     const newLand: LandItem = {
-      id,
+      id: tempId,
       name: input.name,
       commodity: input.commodity,
       variety: input.variety || input.commodity,
       area: input.area,
       location: input.location,
-      kodeAdm4: input.kodeAdm4 || "32.08.09.1002",
-      phase: "Fase Awal (H-1)",
-      dayCount: 1,
-      totalDays: 100,
-      healthScore: 96,
-      growthIndex: 82,
+      kodeAdm4: input.kodeAdm4 || DEFAULT_KUNINGAN_ADM4,
+      kecamatan: input.kecamatan,
+      desa: input.desa,
+      lat: input.lat ?? null,
+      lon: input.lon ?? null,
+      startDate: input.startDate || getJakartaTodayIso(),
+      phase: "Fase Awal (H-0)",
+      dayCount: 0,
+      totalDays: 105,
+      healthScore: 95,
+      growthIndex: 10,
       statusLabel: "Baru Aktif",
       statusTone: "healthy",
       footerNote: "Agen AI mulai memantau cuaca & jadwal",
-      humidity: "68%",
+      humidity: dashboardWeather ? `${dashboardWeather.kelembapan_persen}%` : "—",
       pestRisk: "Rendah",
-      temp: "24.2°C",
-      nutrition: "Optimal",
-      weeklyTrend: [78, 79, 80, 81, 80, 82, 82],
+      temp: dashboardWeather ? `${dashboardWeather.suhu_celcius}°C` : "—",
+      nutrition: "Cukup",
+      weeklyTrend: [92, 93, 93, 94, 94, 95, 95],
+      weeklyLabels: labels,
       aiMonitoring: input.aiMonitoring,
     };
+
     setState((prev) => ({
       ...prev,
       lands: [...prev.lands, newLand],
-      activeLandId: id,
+      activeLandId: tempId,
     }));
 
     if (apiMode === "live") {
@@ -926,12 +1079,12 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         kabupaten: "Kuningan",
         kecamatan: input.kecamatan || "Kuningan",
         desa: input.desa || input.location.split(",")[0]?.trim() || "Kuningan",
-        kode_adm4: input.kodeAdm4 || "32.08.09.1002",
+        kode_adm4: input.kodeAdm4 || DEFAULT_KUNINGAN_ADM4,
         lat: input.lat ?? null,
         lon: input.lon ?? null,
         luas_lahan_m2: parseAreaToM2(input.area),
         varietas_padi: input.variety || input.commodity || "Ciherang",
-        tanggal_mulai_tanam: input.startDate || formatTodayIso(),
+        tanggal_mulai_tanam: input.startDate || getJakartaTodayIso(),
       })
         .then(() => refreshFromApi())
         .catch(() => {});
@@ -973,9 +1126,12 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
 
   const addSchedule: GoTaniContextValue["addSchedule"] = (item) => {
     const tempId = `sched-${Date.now()}`;
+    const tanggal = item.tanggal || getJakartaTodayIso();
     const newSched: ScheduleItem = {
       ...item,
       id: tempId,
+      tanggal,
+      dayNum: item.dayNum || tanggal.slice(8, 10),
     };
     setState((prev) => ({
       ...prev,
@@ -990,7 +1146,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     if (apiMode === "live" && isUuid(targetLahanId)) {
       void createJadwal({
         lahan_id: targetLahanId,
-        tanggal: item.tanggal || formatTodayIso(),
+        tanggal,
         aktivitas: item.title,
         jenis_aktivitas: mapActivityTypeToApi(item.activityType),
         sumber: item.sumber || (item.fromAi ? "diagnosa_ai" : "manual"),
@@ -1041,19 +1197,12 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   };
 
   const markNotifRead = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      notifications: prev.notifications.map((n) =>
-        n.id === id ? { ...n, unread: false } : n
-      ),
-    }));
+    setReadNotifIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
   };
 
   const markAllNotifsRead = () => {
-    setState((prev) => ({
-      ...prev,
-      notifications: prev.notifications.map((n) => ({ ...n, unread: false })),
-    }));
+    const allIds = notifications.map((n) => n.id);
+    setReadNotifIds((prev) => Array.from(new Set([...prev, ...allIds])));
   };
 
   const recordAiAction = (
@@ -1067,9 +1216,16 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
       time: "Baru saja",
       status: "Disetujui",
     };
-    const newNotif: NotifItem | null = notifTitle
-      ? {
-          id: `n-${Date.now()}`,
+
+    setState((prev) => ({
+      ...prev,
+      agentLogs: [newLog, ...prev.agentLogs],
+    }));
+
+    if (notifTitle) {
+      setRuntimeNotifications((prev) => [
+        {
+          id: `rt-${Date.now()}`,
           group: "Hari Ini",
           category: "agen",
           title: notifTitle,
@@ -1081,21 +1237,15 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
           iconBg: "bg-[#E6F4EA]",
           iconColor: "text-[#1E6B38]",
           iconType: "leaf",
-        }
-      : null;
-
-    setState((prev) => ({
-      ...prev,
-      agentLogs: [newLog, ...prev.agentLogs],
-      notifications: newNotif
-        ? [newNotif, ...prev.notifications]
-        : prev.notifications,
-    }));
+        },
+        ...prev,
+      ]);
+    }
 
     if (apiMode === "live" && isUuid(state.activeLandId)) {
       void createLogAktivitas({
         lahan_id: state.activeLandId,
-        tanggal: formatTodayIso(),
+        tanggal: getJakartaTodayIso(),
         jenis_aktivitas: "pemantauan",
         judul: title,
         detail: notifTitle ?? null,
@@ -1111,23 +1261,16 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
-  const resetDemo = () => {
-    setState(DEFAULT_STATE);
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore
-    }
-  };
-
   return (
     <GoTaniContext.Provider
       value={{
         ...state,
+        notifications,
         unreadCount,
         apiMode,
         isSyncing,
         gpsStatus,
+        proactiveMode: state.preferences.proactiveMode,
         dashboardWeather,
         dashboardForecast,
         diagnosisHistory,
@@ -1137,6 +1280,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         setLanguage,
         setActiveLandId,
         setProactiveMode,
+        updatePreferences,
         updateFarmer,
         addLand,
         updateLand,
@@ -1148,7 +1292,6 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         markAllNotifsRead,
         recordAiAction,
         incrementScanCount,
-        resetDemo,
       }}
     >
       {children}
