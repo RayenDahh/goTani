@@ -68,7 +68,7 @@ if (AGENT_MODE === "live" && !process.env.GEMINI_API_KEY) {
 const ai = AGENT_MODE === "live"
   ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
   : null;
-const MODEL_NAME = "gemini-3.5-flash-lite";
+const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
 function getTodayJakarta() {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -492,7 +492,10 @@ ATURAN WAJIB:
                   type: Type.STRING,
                   enum: ["sehat", "blast", "hawar_daun_bakteri", "bercak_coklat", "tungro", "wereng_coklat", "penggerek_batang", "keong_mas", "tidak_dikenali"]
                 },
-                kategori: { type: Type.STRING },
+                kategori: {
+                  type: Type.STRING,
+                  enum: ["penyakit_jamur", "penyakit_bakteri", "penyakit_virus", "hama", "sehat", "tidak_dikenali"]
+                },
                 tingkat_keyakinan: { type: Type.NUMBER },
                 status_keyakinan: { type: Type.STRING, enum: ["tinggi", "sedang", "rendah"] },
                 perlu_foto_ulang: { type: Type.BOOLEAN },
@@ -523,9 +526,13 @@ ATURAN WAJIB:
             },
             saran_jadwal_baru: {
               type: Type.OBJECT,
+              nullable: true,
               properties: {
                 judul_tugas: { type: Type.STRING },
-                tanggal_disarankan: { type: Type.STRING },
+                tanggal_disarankan: {
+                  type: Type.STRING,
+                  description: "Tanggal format YYYY-MM-DD"
+                },
                 prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] }
               },
               required: ["judul_tugas", "tanggal_disarankan", "prioritas"]
