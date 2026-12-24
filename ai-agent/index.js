@@ -69,6 +69,7 @@ const ai = AGENT_MODE === "live"
   ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
   : null;
 const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
 
 function getTodayJakarta() {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -256,7 +257,59 @@ async function eksekusiCekCuaca({ kode_adm4, hari = 3 }, authorization) {
   }
 }
 
-function eksekusiCariPengetahuan({ query, opt_id = "tidak_dikenali", top_k = 3 }) {
+async function embedQueryText(queryText) {
+  if (!ai || !queryText || !queryText.trim()) return null;
+  try {
+    const res = await ai.models.embedContent({
+      model: EMBEDDING_MODEL,
+      contents: queryText.trim(),
+      config: { outputDimensionality: 768 }
+    });
+    const values = res.embeddings?.[0]?.values || res.embedding?.values;
+    return Array.isArray(values) && values.length === 768 ? values : null;
+  } catch (error) {
+    console.warn("[RAG] Gagal membuat embedding query, beralih ke FTS:", error?.message || "Unknown");
+    return null;
+  }
+}
+
+async function eksekusiCariPengetahuan({ query = "", opt_id = "tidak_dikenali", top_k = 3 }) {
+  const safeQuery = typeof query === "string" ? query.trim() : "";
+  const safeTopK = Number.isInteger(top_k) && top_k >= 1 && top_k <= 10 ? top_k : 3;
+
+  try {
+    const embedding = await embedQueryText(
+      safeQuery || (opt_id && opt_id !== "tidak_dikenali" ? `pengendalian ${opt_id} padi` : "panduan PHT padi")
+    );
+
+    const res = await fetch(`${BACKEND_INTERNAL_URL}/internal/v1/pengetahuan/cari`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-Key": INTERNAL_API_KEY
+      },
+      body: JSON.stringify({
+        query: safeQuery,
+        opt_id,
+        embedding,
+        top_k: safeTopK
+      }),
+      signal: AbortSignal.timeout(10_000)
+    });
+
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.status === "success" && Array.isArray(json?.data?.hasil) && json.data.hasil.length > 0) {
+        return {
+          metode: json.data.metode || (embedding ? "hybrid_pgvector" : "fulltext_tsvector"),
+          hasil: json.data.hasil
+        };
+      }
+    }
+  } catch (error) {
+    console.warn("[RAG] Backend pengetahuan tidak dapat dihubungi, gunakan fallback lokal:", error?.message || "Unknown");
+  }
+
   const hasil = BASIS_PENGETAHUAN_PHT[opt_id] || [
     {
       judul: "Panduan Umum Pengendalian Hama Terpadu (PHT)",
@@ -265,7 +318,7 @@ function eksekusiCariPengetahuan({ query, opt_id = "tidak_dikenali", top_k = 3 }
       skor: 0.85
     }
   ];
-  return { hasil: hasil.slice(0, top_k) };
+  return { metode: "fallback_lokal", hasil: hasil.slice(0, safeTopK) };
 }
 
 async function eksekusiAmbilRiwayatLahan({ lahan_id, limit = 5 }, authorization) {
@@ -339,15 +392,24 @@ function buildToolTraceEntry(name, args = {}, output = {}, durasiMs = 0, bahasa 
   if (name === "cari_pengetahuan") {
     const hasil = Array.isArray(output?.hasil) ? output.hasil : [];
     const top = hasil[0];
+    const metode = output?.metode || "hybrid_pgvector";
+    const isFallback = metode === "fallback_lokal";
+    const scoreTag = typeof top?.skor === "number" ? ` • skor ${top.skor.toFixed(2)}` : "";
+    const engineLabel =
+      metode === "hybrid_pgvector"
+        ? "Supabase pgvector"
+        : metode === "fulltext_tsvector"
+          ? "Supabase FTS"
+          : "Fallback Lokal";
     return {
       tool: "cari_pengetahuan",
-      label: isEn ? "Search PHT Knowledge Base" : "Cari Pengetahuan PHT (RAG)",
-      status: "ok",
+      label: isEn ? "Search PHT Knowledge Base (RAG)" : "Cari Pengetahuan PHT (Hybrid RAG)",
+      status: isFallback ? "fallback" : "ok",
       durasi_ms: safeDuration,
       ringkasan: top
-        ? `${top.judul} (${hasil.length} rujukan PHT)`
+        ? `${top.judul} (${hasil.length} rujukan${scoreTag})`
         : `Pencarian panduan PHT untuk "${args.opt_id || args.query || "padi"}"`,
-      sumber: top?.sumber || "Pedoman PHT Kementan"
+      sumber: top?.sumber ? `${engineLabel} • ${top.sumber}` : engineLabel
     };
   }
 
@@ -552,7 +614,7 @@ ATURAN WAJIB:
         let output = {};
 
         if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
-        else if (name === "cari_pengetahuan") output = eksekusiCariPengetahuan(args);
+        else if (name === "cari_pengetahuan") output = await eksekusiCariPengetahuan(args);
         else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
         else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
 
@@ -777,7 +839,8 @@ ATURAN WAJIB:
 3. Jika curah_hujan_mm dari BMKG bernilai null, jangan menebak atau menyebut angka curah hujan.
 4. Jika relevan dengan riwayat sawah, panggil 'ambil_riwayat_lahan'.
 5. Jika menyarankan penundaan atau penjadwalan kegiatan (misal pemupukan/pemantauan), panggil 'usulkan_jadwal' dan isi array 'aksi_disarankan' dengan tipe 'buat_jadwal'. Jika tidak perlu jadwal baru, kosongkan array 'aksi_disarankan' ([]).
-6. JANGAN PERNAH menyebut dosis pestisida/bahan kimia.`;
+6. JANGAN PERNAH menyebut dosis pestisida/bahan kimia.
+7. Untuk pertanyaan tentang penyakit, hama, pemupukan, fase tanam, atau budidaya padi Kuningan, panggil tool 'cari_pengetahuan' terlebih dahulu agar jawaban merujuk pada basis pengetahuan PHT (sebutkan sumber singkatnya jika relevan).`;
 
     const userParts = [{ text: promptChat }];
     if (image_url) {
@@ -819,7 +882,7 @@ ATURAN WAJIB:
         let output = {};
 
         if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
-        else if (name === "cari_pengetahuan") output = eksekusiCariPengetahuan(args);
+        else if (name === "cari_pengetahuan") output = await eksekusiCariPengetahuan(args);
         else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
         else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
 

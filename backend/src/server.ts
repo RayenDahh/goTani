@@ -12,6 +12,7 @@ import diagnosaRoutes from "./routes/diagnosa.routes.js";
 import asistenRoutes from "./routes/asisten.routes.js";
 import internalCuacaRoutes from "./routes/internal-cuaca.routes.js";
 import internalRiwayatRoutes from "./routes/internal-riwayat.routes.js";
+import internalPengetahuanRoutes from "./routes/internal-pengetahuan.routes.js";
 
 const app = express();
 
@@ -86,6 +87,7 @@ app.use("/api/v1/asisten/chat", asistenRoutes);
 // Endpoint internal untuk AI Agent.
 app.use("/internal/v1", internalCuacaRoutes);
 app.use("/internal/v1", internalRiwayatRoutes);
+app.use("/internal/v1", internalPengetahuanRoutes);
 
 app.use((_req, res) => {
     res.status(404).json({
