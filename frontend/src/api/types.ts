@@ -231,6 +231,15 @@ export interface DiagnosaRequestApi {
   catatan_petani?: string | null;
 }
 
+export interface JejakToolApi {
+  tool: string;
+  label: string;
+  status: "ok" | "fallback" | "error";
+  durasi_ms: number;
+  ringkasan: string;
+  sumber: string | null;
+}
+
 export interface DiagnosaResponseApi {
   diagnosa_id: string;
   tanggal: string;
@@ -261,6 +270,7 @@ export interface DiagnosaResponseApi {
     tanggal_disarankan: string;
     prioritas: PrioritasApi;
   } | null;
+  jejak_tool?: JejakToolApi[];
   disclaimer: string;
 }
 
@@ -325,6 +335,7 @@ export interface AsistenChatResponseApi {
     rujuk_penyuluh: boolean;
     aksi_disarankan: AksiDisarankanApi[];
   };
+  jejak_tool?: JejakToolApi[];
   disclaimer: string;
 }
 

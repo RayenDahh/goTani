@@ -5,6 +5,7 @@ import {
     type AuthenticatedRequest
 } from "../middleware/requireAuth.js";
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
+import { parseToolTrace } from "../lib/toolTrace.js";
 import { extractOwnedPadiImagePath } from "../lib/ownedPadiImage.js";
 
 const router = Router();
@@ -181,7 +182,7 @@ async function getConversationMessages(
     return supabase
         .from("pesan_percakapan")
         .select(
-            "id, peran, teks, tingkat_keyakinan, rujuk_penyuluh, aksi_disarankan, disclaimer, created_at"
+            "id, peran, teks, tingkat_keyakinan, rujuk_penyuluh, aksi_disarankan, jejak_tool, disclaimer, created_at"
         )
         .eq("percakapan_id", conversationId)
         .order("created_at", { ascending: false })
@@ -272,6 +273,7 @@ router.get(
                         tingkat_keyakinan: number | null;
                         rujuk_penyuluh: boolean;
                         aksi_disarankan: unknown;
+                        jejak_tool: unknown;
                         disclaimer: string | null;
                         created_at: string;
                     }) => ({
@@ -282,6 +284,7 @@ router.get(
                             tingkat_keyakinan: message.tingkat_keyakinan,
                             rujuk_penyuluh: message.rujuk_penyuluh,
                             aksi_disarankan: message.aksi_disarankan,
+                            jejak_tool: parseToolTrace(message.jejak_tool),
                             disclaimer: message.disclaimer
                         },
                         created_at: message.created_at
@@ -647,6 +650,10 @@ router.post(
             aksi_disarankan: actions
         };
 
+        const jejakTool = isRecord(agentBody) && isRecord(agentBody.data)
+            ? parseToolTrace(agentBody.data.jejak_tool)
+            : [];
+
         const { error: assistantMessageError } = await supabaseAdmin
             .from("pesan_percakapan")
             .insert({
@@ -657,6 +664,7 @@ router.post(
                 tingkat_keyakinan: normalizedReply.tingkat_keyakinan,
                 rujuk_penyuluh: normalizedReply.rujuk_penyuluh,
                 aksi_disarankan: normalizedReply.aksi_disarankan,
+                jejak_tool: jejakTool,
                 disclaimer: DISCLAIMER
             });
 
@@ -692,6 +700,7 @@ router.post(
             data: {
                 percakapan_id: conversationIdForRequest,
                 balasan: normalizedReply,
+                jejak_tool: jejakTool,
                 disclaimer: DISCLAIMER
             }
         });
