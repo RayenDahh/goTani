@@ -1,12 +1,35 @@
 {
   "_meta": {
-    "versi": "1.2",
+    "versi": "1.3",
     "deskripsi": "Tanya jawab dengan asisten digital (survei no. 10). Asisten boleh mengusulkan jadwal, tetapi jadwal baru tersimpan setelah petani menerima (lihat 05-jadwal).",
     "pemilik": "Backend (endpoint), AI Engineer (balasan)",
     "rujukan": "00-konvensi-dan-enum.json",
     "catatan_bahasa": "Bahasa teks respons (rekomendasi, balasan, disclaimer) mengikuti profil.bahasa pengguna."
   },
   "endpoints": [
+      {
+        "endpoint": "GET /api/v1/asisten/chat?lahan_id=uuid-lahan-01",
+        "deskripsi": "Mengambil percakapan terbaru dan pesan-pesannya untuk lahan milik pengguna yang sedang login.",
+        "response": {
+          "status": "success",
+          "data": {
+            "percakapan_id": "uuid-chat-01",
+            "pesan": [
+              {
+                "id": "uuid-pesan-01",
+                "peran": "petani",
+                "teks": "Besok boleh pupuk tidak?",
+                "metadata": {},
+                "created_at": "2026-12-25T00:00:00+07:00"
+              }
+            ]
+          }
+        },
+        "catatan": [
+          "Jika belum ada percakapan, percakapan_id bernilai null dan pesan berupa array kosong.",
+          "Respons hanya memuat percakapan milik pengguna dan lahan yang diminta."
+        ]
+      },
     {
       "endpoint": "POST /api/v1/asisten/chat",
       "request": {
@@ -43,6 +66,8 @@
         }
       },
       "catatan": [
+        "Riwayat pesan petani dan asisten disimpan di Supabase. Backend mengirim riwayat percakapan ke AI Agent.",
+        "percakapan_id null untuk percakapan baru; gunakan ID respons untuk melanjutkan percakapan yang sama.",
         "aksi_disarankan[].tipe saat ini: buat_jadwal. Frontend menampilkan tombol Terima, lalu memanggil POST /api/v1/jadwal."
       ],
       "response_error": [

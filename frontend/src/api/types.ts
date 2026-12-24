@@ -327,3 +327,16 @@ export interface AsistenChatResponseApi {
   };
   disclaimer: string;
 }
+
+export interface AsistenChatHistoryMessageApi {
+  id: string;
+  peran: "petani" | "asisten";
+  teks: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AsistenChatHistoryResponseApi {
+  percakapan_id: string | null;
+  pesan: AsistenChatHistoryMessageApi[];
+}
