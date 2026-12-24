@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowLeft,
   Camera,
@@ -12,6 +13,7 @@ import {
   CloudSun,
   ImagePlus,
   Loader2,
+  Plus,
   RefreshCw,
   Sparkles,
   Zap,
@@ -27,96 +29,10 @@ import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
 import { getUiText } from "@/lib/i18n";
 
-interface ScanScenario {
-  id: string;
-  label: string;
-  accuracy: string;
-  severity: string;
-  severityClass: string;
-  cropBadge: string;
-  disease: string;
-  description: string;
-  scheduleTitle: string;
-  landName: string;
-  steps: { title: string; detail: string }[];
-}
-
-const SCENARIOS: ScanScenario[] = [
-  {
-    id: "bercak",
-    label: "Bercak Daun",
-    accuracy: "96%",
-    severity: "Risiko Sedang",
-    severityClass: "bg-[#FEF3C7] text-[#B45309]",
-    cropBadge: "Cabai Rawit, Blok B",
-    disease: "Bercak Daun (Cercospora)",
-    description:
-      "Infeksi jamur pada daun akibat kelembapan tinggi. Segera tangani dalam 48 jam agar tidak menyebar ke tanaman sekitar.",
-    scheduleTitle: "Semprot Fungisida Nabati Mimba (Blok B)",
-    landName: "Blok B - Cabai",
-    steps: [
-      {
-        title: "Semprot Fungisida Nabati Mimba",
-        detail: "Lakukan penyemprotan merata pagi atau sore saat tidak hujan",
-      },
-      {
-        title: "Pangkas Daun Terinfeksi",
-        detail: "Buang daun berbercak & kurangi siraman berlebih",
-      },
-    ],
-  },
-  {
-    id: "kresek",
-    label: "Kresek Padi",
-    accuracy: "89%",
-    severity: "Risiko Tinggi",
-    severityClass: "bg-[#FEE2E2] text-[#DC2626]",
-    cropBadge: "Padi Ciherang, Blok A",
-    disease: "Hawar Daun Bakteri (Kresek)",
-    description:
-      "Kelembapan tinggi mempercepat penyebaran bakteri melalui percikan air hujan. Disarankan pengeringan berkala.",
-    scheduleTitle: "Keringkan Irigasi & Pantau Bercak Kresek",
-    landName: "Blok A - Padi",
-    steps: [
-      {
-        title: "Keringkan Lahan Secara Berkala",
-        detail: "Gunakan sistem pengairan intermitten selama 3–4 hari",
-      },
-      {
-        title: "Tunda Pemupukan Urea & Konsultasi PPL",
-        detail: "Hindari Nitrogen berlebih; konsultasikan tindakan lanjutan ke penyuluh",
-      },
-    ],
-  },
-  {
-    id: "sehat",
-    label: "Daun Sehat",
-    accuracy: "98%",
-    severity: "Kondisi Sehat",
-    severityClass: "bg-[#E6F4EA] text-[#1E6B38]",
-    cropBadge: "Padi Ciherang, Blok A",
-    disease: "Tanaman Padi Sehat",
-    description:
-      "Tidak ditemukan gejala serangan jamur, bakteri, maupun hama utama. Pertahankan pola pengairan dan pemupukan rutin.",
-    scheduleTitle: "Pemantauan Rutin Mingguan Blok A",
-    landName: "Blok A - Padi",
-    steps: [
-      {
-        title: "Lanjutkan Jadwal Pemupukan Berimbang",
-        detail: "Pertahankan jadwal NPK sesuai fase vegetatif",
-      },
-      {
-        title: "Pantau Cuaca & Kelembapan Berkala",
-        detail: "Scan ulang dalam 7 hari atau setelah hujan lebat",
-      },
-    ],
-  },
-];
-
 const SCAN_STAGES = [
-  "Mendeteksi pola bercak & warna daun...",
-  "Menyinkronkan data cuaca lokal BMKG...",
-  "Menyusun rekomendasi PHT berbasis AI...",
+  "Mengunggah foto daun ke penyimpanan aman...",
+  "Menganalisis gejala penyakit/hama & cuaca BMKG...",
+  "Menyusun rekomendasi PHT dari Agen AI...",
 ];
 
 type CameraStatus = "starting" | "active" | "captured" | "error";
@@ -135,27 +51,51 @@ export default function ScanPage() {
     lands,
     activeLandId,
     apiMode,
+    setActiveLandId,
     addSchedule,
     recordAiAction,
     incrementScanCount,
   } = useGoTani();
   const t = getUiText(language).scan;
 
+  const realLands = useMemo(
+    () => lands.filter((l) => isUuid(l.id)),
+    [lands]
+  );
+
+  const [selectedLandId, setSelectedLandId] = useState<string>("");
+  const [catatanPetani, setCatatanPetani] = useState("");
   const [flashOn, setFlashOn] = useState(false);
   const [facingMode, setFacingMode] = useState<"environment" | "user">(
     "environment"
   );
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>("starting");
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [scenarioIdx, setScenarioIdx] = useState(0);
-  const [previewUrl, setPreviewUrl] = useState("/assets/scan-leaf-sample.jpg");
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanStageIdx, setScanStageIdx] = useState(0);
   const [savedToSchedule, setSavedToSchedule] = useState(false);
   const [apiResult, setApiResult] = useState<DiagnosaResponseApi | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
 
-  const current = SCENARIOS[scenarioIdx];
-  const activeLand = lands.find((l) => l.id === activeLandId) ?? lands[0];
+  useEffect(() => {
+    if (realLands.length === 0) {
+      setSelectedLandId("");
+      return;
+    }
+    if (selectedLandId && realLands.some((l) => l.id === selectedLandId)) {
+      return;
+    }
+    if (isUuid(activeLandId) && realLands.some((l) => l.id === activeLandId)) {
+      setSelectedLandId(activeLandId);
+    } else {
+      setSelectedLandId(realLands[0].id);
+    }
+  }, [realLands, activeLandId, selectedLandId]);
+
+  const selectedLand =
+    realLands.find((l) => l.id === selectedLandId) ?? realLands[0] ?? null;
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -303,27 +243,30 @@ export default function ScanPage() {
     }
   }, [flashOn, cameraStatus, applyTorch]);
 
-  const runSimulatedScan = (nextScenarioIdx?: number) => {
-    setIsScanning(true);
-    setSavedToSchedule(false);
-    setScanStageIdx(0);
-    setApiResult(null);
+  const runRealDiagnosis = async (blob: Blob | null) => {
+    setScanError(null);
 
-    setTimeout(() => setScanStageIdx(1), 500);
-    setTimeout(() => setScanStageIdx(2), 1000);
-    setTimeout(() => {
-      if (typeof nextScenarioIdx === "number") {
-        setScenarioIdx(nextScenarioIdx);
-      }
-      setIsScanning(false);
-      incrementScanCount();
-      showToast("Analisis AI selesai dengan akurasi tinggi!");
-    }, 1500);
-  };
+    if (apiMode !== "live") {
+      const msg =
+        "Anda harus masuk dengan akun GoTani dan memastikan backend berjalan untuk menjalankan diagnosa AI asli.";
+      setScanError(msg);
+      showToast(msg, "info");
+      return;
+    }
 
-  const runDiagnosisWithImage = async (blob: Blob | null, fallbackUrl: string) => {
-    if (apiMode !== "live" || !isUuid(activeLandId)) {
-      runSimulatedScan();
+    if (!selectedLand || !isUuid(selectedLand.id)) {
+      const msg =
+        "Tambahkan minimal 1 lahan terlebih dahulu agar AI bisa menganalisis sesuai lokasi dan fase tanam lahan Anda.";
+      setScanError(msg);
+      showToast(msg, "info");
+      return;
+    }
+
+    if (!blob) {
+      const msg =
+        "Belum ada foto daun yang diambil. Silakan potret dengan kamera atau unggah foto terlebih dahulu.";
+      setScanError(msg);
+      showToast(msg, "info");
       return;
     }
 
@@ -332,18 +275,13 @@ export default function ScanPage() {
     setScanStageIdx(0);
 
     try {
-      let imageUrl = fallbackUrl;
-      if (blob) {
-        const uploadedUrl = await uploadDiagnosisPhoto(blob);
-        if (uploadedUrl) {
-          imageUrl = uploadedUrl;
-        }
-      }
+      const signedImageUrl = await uploadDiagnosisPhoto(blob);
 
       setScanStageIdx(1);
       const result = await createDiagnosa({
-        lahan_id: activeLandId,
-        image_url: imageUrl,
+        lahan_id: selectedLand.id,
+        image_url: signedImageUrl,
+        catatan_petani: catatanPetani.trim() || null,
       });
 
       setScanStageIdx(2);
@@ -357,18 +295,16 @@ export default function ScanPage() {
           "info"
         );
       } else {
-        showToast("Diagnosa AI dari backend selesai!");
+        showToast("Diagnosa AI berhasil selesai!", "success");
       }
     } catch (error) {
       setApiResult(null);
-      showToast(
+      const message =
         error instanceof Error
-          ? `${error.message} (beralih ke simulasi)`
-          : "Backend diagnosa tidak terjangkau, beralih ke simulasi.",
-        "info"
-      );
-      runSimulatedScan();
-      return;
+          ? error.message
+          : "Gagal menghubungi layanan diagnosa AI. Pastikan backend dan AI agent berjalan.";
+      setScanError(message);
+      showToast(message, "info");
     } finally {
       setIsScanning(false);
     }
@@ -397,7 +333,8 @@ export default function ScanPage() {
 
         canvas.toBlob(
           (blob) => {
-            void runDiagnosisWithImage(blob, dataUrl);
+            setCapturedBlob(blob);
+            void runRealDiagnosis(blob);
           },
           "image/jpeg",
           0.9
@@ -405,7 +342,7 @@ export default function ScanPage() {
         return;
       }
     }
-    void runDiagnosisWithImage(null, previewUrl);
+    void runRealDiagnosis(capturedBlob);
   };
 
   const handleSwitchCamera = () => {
@@ -430,65 +367,44 @@ export default function ScanPage() {
     objectUrlRef.current = url;
     stopCamera();
     setPreviewUrl(url);
+    setCapturedBlob(file);
     setCameraStatus("captured");
-    void runDiagnosisWithImage(file, url);
+    void runRealDiagnosis(file);
     e.target.value = "";
   };
 
   const handleSaveSchedule = () => {
-    if (apiResult) {
-      const saran = apiResult.saran_jadwal_baru;
-      const judul =
-        saran?.judul_tugas ??
-        `Penanganan ${apiResult.hasil_deteksi.nama_opt}`;
-      const tanggal =
-        saran?.tanggal_disarankan ?? new Date().toISOString().slice(0, 10);
+    if (!apiResult || !selectedLand) return;
 
-      addSchedule({
-        lahanId: activeLand?.id,
-        tanggal,
-        dayNum: tanggal.slice(8, 10),
-        time: "08:00",
-        title: judul,
-        subtitle: `${activeLand?.name ?? "Lahan Aktif"} (dari Scan AI)`,
-        landName: activeLand?.name ?? "Lahan Aktif",
-        activityType: "Semprot Hama",
-        status: "Terjadwal",
-        accent: saran?.prioritas === "tinggi" ? "#DC2626" : "#2E9E53",
-        fromAi: true,
-        prioritas: saran?.prioritas ?? "tinggi",
-        sumber: "diagnosa_ai",
-        diagnosaId: apiResult.diagnosa_id,
-      });
-      recordAiAction(
-        `Jadwal dibuat dari Scan: ${apiResult.hasil_deteksi.nama_opt}`,
-        `Tindakan ${apiResult.hasil_deteksi.nama_opt} Dijadwalkan`,
-        `${judul} berhasil masuk ke agenda.`
-      );
-      setSavedToSchedule(true);
-      showToast("Berhasil disimpan ke Jadwal Perawatan!");
-      setTimeout(() => router.push("/jadwal"), 650);
-      return;
-    }
+    const saran = apiResult.saran_jadwal_baru;
+    const judul =
+      saran?.judul_tugas ?? `Penanganan ${apiResult.hasil_deteksi.nama_opt}`;
+    const tanggal =
+      saran?.tanggal_disarankan ?? new Date().toISOString().slice(0, 10);
 
     addSchedule({
-      dayNum: "11",
+      lahanId: selectedLand.id,
+      tanggal,
+      dayNum: tanggal.slice(8, 10),
       time: "08:00",
-      title: current.scheduleTitle,
-      subtitle: `${current.cropBadge} (dari Scan AI)`,
-      landName: current.landName,
+      title: judul,
+      subtitle: `${selectedLand.name} (dari Scan AI)`,
+      landName: selectedLand.name,
       activityType: "Semprot Hama",
       status: "Terjadwal",
-      accent: "#2E9E53",
+      accent: saran?.prioritas === "tinggi" ? "#DC2626" : "#2E9E53",
       fromAi: true,
+      prioritas: saran?.prioritas ?? "tinggi",
+      sumber: "diagnosa_ai",
+      diagnosaId: apiResult.diagnosa_id,
     });
     recordAiAction(
-      `Jadwal dibuat dari Scan: ${current.disease}`,
-      `Tindakan ${current.disease} Dijadwalkan`,
-      `${current.scheduleTitle} berhasil masuk ke agenda hari ini.`
+      `Jadwal dibuat dari Scan: ${apiResult.hasil_deteksi.nama_opt}`,
+      `Tindakan ${apiResult.hasil_deteksi.nama_opt} Dijadwalkan`,
+      `${judul} berhasil masuk ke agenda.`
     );
     setSavedToSchedule(true);
-    showToast("Berhasil disimpan ke Jadwal Perawatan!");
+    showToast("Berhasil disimpan ke Jadwal Perawatan!", "success");
     setTimeout(() => router.push("/jadwal"), 650);
   };
 
@@ -521,21 +437,20 @@ export default function ScanPage() {
               facingMode === "user" ? "scale-x-[-1]" : ""
             } ${flashOn ? "brightness-115" : "brightness-95"}`}
           />
-        ) : (
+        ) : previewUrl ? (
           <img
             src={previewUrl}
-            alt="Pratinjau kamera daun tanaman"
+            alt="Pratinjau foto daun tanaman"
             className={`absolute inset-0 size-full object-cover transition-all duration-300 ${
               cameraStatus === "captured"
                 ? flashOn
                   ? "opacity-90 brightness-110"
                   : "opacity-85"
-                : flashOn
-                  ? "opacity-55 brightness-125"
-                  : "opacity-35"
+                : "opacity-40"
             } ${isScanning ? "scale-105 blur-[1px]" : "scale-100"}`}
           />
-        )}
+        ) : null}
+
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-black/60"
@@ -557,9 +472,7 @@ export default function ScanPage() {
             <ArrowLeft className="size-[18px]" />
           </Link>
           <div className="text-center">
-            <h1 className="text-[15px] font-semibold text-white">
-              {t.title}
-            </h1>
+            <h1 className="text-[15px] font-semibold text-white">{t.title}</h1>
             <div className="mt-0.5 flex items-center justify-center gap-1.5">
               {cameraStatus === "active" && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#143D22]/80 px-2 py-0.5 text-[10px] font-semibold text-[#4ADE80]">
@@ -650,13 +563,15 @@ export default function ScanPage() {
               </div>
             ) : cameraStatus === "active" ? (
               <div className="rounded-xl border border-[#4ADE80]/50 bg-[#0E2316]/65 px-3 py-1.5 text-[10px] font-semibold text-[#D8F3DF] backdrop-blur-sm">
-                Arahkan kamera ke daun tanaman
+                Arahkan kamera ke daun padi
+              </div>
+            ) : apiResult ? (
+              <div className="rounded-xl border border-[#4ADE80]/70 bg-[#143D22]/85 px-3 py-1.5 text-[10px] font-semibold text-[#D8F3DF] backdrop-blur-sm">
+                {apiResult.hasil_deteksi.nama_opt}
               </div>
             ) : (
-              <div className="rounded-xl border border-dashed border-[#FBBF24] bg-[#FBBF24]/15 px-3 py-1.5 text-[10px] font-semibold text-[#FEF3C7]">
-                {current.id === "sehat"
-                  ? "Daun Tampak Sehat"
-                  : "Area Gejala Terdeteksi"}
+              <div className="rounded-xl border border-white/30 bg-[#0E2316]/75 px-3 py-1.5 text-[10px] font-semibold text-white backdrop-blur-sm">
+                Foto siap dianalisis AI
               </div>
             )}
           </div>
@@ -668,12 +583,14 @@ export default function ScanPage() {
             <span className="size-2 animate-pulse rounded-full bg-[#4ADE80]" />
             <span className="text-[11px] font-semibold text-white">
               {isScanning
-                ? "Memindai daun..."
-                : cameraStatus === "active"
-                  ? "Siap memotret & menganalisis daun"
-                  : apiResult
-                    ? `AI Backend (Keyakinan ${Math.round(apiResult.hasil_deteksi.tingkat_keyakinan * 100)}%)`
-                    : `AI Terdeteksi (Akurasi ${current.accuracy})`}
+                ? "Menganalisis dengan AI..."
+                : apiResult
+                  ? `Hasil AI (Keyakinan ${Math.round(apiResult.hasil_deteksi.tingkat_keyakinan * 100)}%)`
+                  : cameraStatus === "active"
+                    ? "Siap memotret & mendiagnosa daun"
+                    : capturedBlob
+                      ? "Foto siap dikirim ke AI"
+                      : "Ambil atau unggah foto daun padi"}
             </span>
           </div>
 
@@ -698,20 +615,20 @@ export default function ScanPage() {
                 >
                   <Camera className="size-3.5" />
                   <span>
-                    {cameraStatus === "error"
-                      ? t.retryCamera
-                      : t.openCamera}
+                    {cameraStatus === "error" ? t.retryCamera : t.openCamera}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  disabled={isScanning}
-                  onClick={() => void runDiagnosisWithImage(null, previewUrl)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-2 text-[11.5px] font-medium text-white backdrop-blur-md transition-colors hover:bg-white/25 disabled:opacity-60"
-                >
-                  <Sparkles className="size-3.5" />
-                  <span>{t.scanThisPhoto}</span>
-                </button>
+                {capturedBlob && (
+                  <button
+                    type="button"
+                    disabled={isScanning}
+                    onClick={() => void runRealDiagnosis(capturedBlob)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-2 text-[11.5px] font-medium text-white backdrop-blur-md transition-colors hover:bg-white/25 disabled:opacity-60"
+                  >
+                    <Sparkles className="size-3.5" />
+                    <span>{t.scanThisPhoto}</span>
+                  </button>
+                )}
               </>
             )}
             <button
@@ -734,45 +651,99 @@ export default function ScanPage() {
             <div className="h-1 w-10 rounded-full bg-[#D4DDD1]" />
           </div>
 
-          {/* Interactive Sample Scenario Switcher */}
-          <div className="space-y-1.5">
+          {/* Header & Land Context Controls */}
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <p className="flex items-center gap-1 text-[10.5px] font-semibold text-[#859689] uppercase">
+              <p className="flex items-center gap-1 text-[10.5px] font-semibold text-[#1E6B38] uppercase">
                 <Sparkles className="size-3 text-[#1E6B38]" />
-                <span>
-                  {apiResult
-                    ? "Hasil Diagnosa Backend AI"
-                    : "Simulasi Hasil Deteksi AI"}
-                </span>
+                <span>Diagnosa Penyakit &amp; Hama Padi (AI Vision)</span>
               </p>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                   apiMode === "live"
                     ? "bg-[#E6F4EA] text-[#1E6B38]"
-                    : "bg-[#F6F8F4] text-[#546658]"
+                    : "bg-[#FEF3C7] text-[#B45309]"
                 }`}
               >
-                {apiMode === "live" ? "API Live" : "Mode Demo"}
+                {apiMode === "live" ? "Terhubung API" : "Belum Login"}
               </span>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {SCENARIOS.map((sc, idx) => (
-                <button
-                  key={sc.id}
-                  type="button"
-                  disabled={isScanning}
-                  onClick={() => runSimulatedScan(idx)}
-                  className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-all active:scale-95 ${
-                    !apiResult && idx === scenarioIdx
-                      ? "bg-[#143D22] text-white"
-                      : "border border-[#E2E8DF] bg-[#F6F8F4] text-[#546658] hover:border-[#C8E6D0]"
-                  }`}
+
+            {realLands.length > 0 ? (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="scan-lahan"
+                    className="mb-1 block text-[11px] font-semibold text-[#546658]"
+                  >
+                    Lahan yang Dipindai
+                  </label>
+                  <select
+                    id="scan-lahan"
+                    value={selectedLandId}
+                    disabled={isScanning}
+                    onChange={(e) => {
+                      setSelectedLandId(e.target.value);
+                      setActiveLandId(e.target.value);
+                    }}
+                    className="w-full rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2 text-[12px] font-medium text-[#162619] outline-none focus:border-[#1E6B38] focus:bg-white"
+                  >
+                    {realLands.map((land) => (
+                      <option key={land.id} value={land.id}>
+                        {land.name} ({land.variety})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="scan-note"
+                    className="mb-1 block text-[11px] font-semibold text-[#546658]"
+                  >
+                    Catatan Gejala (Opsional)
+                  </label>
+                  <input
+                    id="scan-note"
+                    type="text"
+                    value={catatanPetani}
+                    disabled={isScanning}
+                    onChange={(e) => setCatatanPetani(e.target.value)}
+                    placeholder="Misal: ujung daun menguning 3 hari"
+                    className="w-full rounded-[12px] border border-[#E2E8DF] bg-[#F6F8F4] px-3 py-2 text-[12px] font-medium text-[#162619] outline-none focus:border-[#1E6B38] focus:bg-white"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-[#FCD34D] bg-[#FEF3C7]/60 px-3.5 py-2.5 text-[11.5px] text-[#78350F]">
+                <span>
+                  {apiMode !== "live"
+                    ? "Silakan masuk akun terlebih dahulu untuk menggunakan Scan AI asli."
+                    : "Belum ada data lahan di akun Anda. Tambahkan 1 lahan untuk mulai scan."}
+                </span>
+                <Link
+                  href={apiMode !== "live" ? "/login" : "/lahan/tambah"}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#1E6B38] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#143D22]"
                 >
-                  {sc.label}
-                </button>
-              ))}
-            </div>
+                  <Plus className="size-3" />
+                  <span>
+                    {apiMode !== "live" ? "Masuk Akun" : "Tambah Lahan"}
+                  </span>
+                </Link>
+              </div>
+            )}
           </div>
+
+          {scanError && (
+            <div className="flex items-start gap-2.5 rounded-[16px] border border-[#FCA5A5] bg-[#FEF2F2] p-3.5 text-[12px] text-[#991B1B]">
+              <AlertCircle className="mt-0.5 size-4 shrink-0 text-[#DC2626]" />
+              <div className="space-y-1">
+                <p className="font-semibold text-[#7F1D1D]">
+                  Diagnosa AI Belum Berhasil
+                </p>
+                <p className="leading-[18px]">{scanError}</p>
+              </div>
+            </div>
+          )}
 
           {apiResult ? (
             <>
@@ -795,7 +766,7 @@ export default function ScanPage() {
                     %)
                   </span>
                   <span className="rounded-full bg-[#E6F4EA] px-2.5 py-1 text-[11px] font-semibold text-[#1E6B38]">
-                    {activeLand?.name ?? "Lahan Aktif"}
+                    {selectedLand?.name ?? "Lahan Aktif"}
                   </span>
                 </div>
                 <h2 className="text-[19px] font-bold text-[#162619] lg:text-[22px]">
@@ -844,7 +815,7 @@ export default function ScanPage() {
                   <div className="space-y-2.5">
                     {apiResult.rekomendasi_pht.map((step, i) => (
                       <div
-                        key={step}
+                        key={`${i}-${step}`}
                         className="flex items-start gap-3 rounded-[16px] border border-[#E2E8DF] bg-[#F6F8F4] p-3"
                       >
                         <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-[12px] font-bold text-white">
@@ -859,7 +830,7 @@ export default function ScanPage() {
                   {apiResult.hasil_deteksi.rujuk_penyuluh &&
                     apiResult.hasil_deteksi.alasan_rujukan && (
                       <div className="rounded-[12px] border border-[#FCD34D] bg-[#FEF3C7]/50 px-3 py-2 text-[11.5px] text-[#92400E]">
-                        {apiResult.hasil_deteksi.alasan_rujukan}
+                        Rujukan PPL: {apiResult.hasil_deteksi.alasan_rujukan}
                       </div>
                     )}
                   <p className="text-[10.5px] leading-4 text-[#859689]">
@@ -869,59 +840,32 @@ export default function ScanPage() {
               )}
             </>
           ) : (
-            <>
-              {/* Diagnosis Header (Mock/Demo) */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${current.severityClass}`}
-                  >
-                    {current.severity}
-                  </span>
-                  <span className="rounded-full bg-[#E6F4EA] px-2.5 py-1 text-[11px] font-semibold text-[#1E6B38]">
-                    {current.cropBadge}
-                  </span>
-                </div>
-                <h2 className="text-[19px] font-bold text-[#162619] lg:text-[22px]">
-                  {current.disease}
+            <div className="flex flex-col items-center justify-center gap-3 rounded-[20px] border border-dashed border-[#C8E6D0] bg-[#F6F8F4]/70 px-5 py-8 text-center">
+              <div className="flex size-12 items-center justify-center rounded-2xl bg-[#E6F4EA] text-[#1E6B38]">
+                <Camera className="size-6" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-[15px] font-bold text-[#162619]">
+                  Siap Mendiagnosa Tanaman Padi
                 </h2>
-                <p className="text-[12px] leading-[18px] text-[#546658]">
-                  {current.description}
+                <p className="max-w-sm text-[12px] leading-[18px] text-[#546658]">
+                  Potret langsung daun padi yang bergejala atau unggah foto dari
+                  galeri. Foto akan dianalisis oleh AI Vision bersama data cuaca
+                  BMKG Kabupaten Kuningan.
                 </p>
               </div>
-
-              {/* Rekomendasi Penanganan */}
-              <div className="space-y-2.5">
-                <h3 className="text-[14px] font-semibold text-[#162619]">
-                  Rekomendasi Penanganan (PHT)
-                </h3>
-                <div className="space-y-2.5">
-                  {current.steps.map((step, i) => (
-                    <div
-                      key={step.title}
-                      className="flex items-center gap-3 rounded-[16px] border border-[#E2E8DF] bg-[#F6F8F4] p-3"
-                    >
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-[12px] font-bold text-white">
-                        {i + 1}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-[13px] font-semibold text-[#162619]">
-                          {step.title}
-                        </p>
-                        <p className="text-[11px] text-[#546658]">
-                          {step.detail}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <p className="text-[10.5px] leading-4 text-[#859689]">
-                  *Hasil ini merupakan bantuan AI dan bukan pengganti penyuluh
-                  lapangan (PPL). Untuk dosis pestisida, konsultasikan dengan PPL
-                  setempat.
-                </p>
+              <div className="flex flex-wrap justify-center gap-2 pt-1 text-[11px] font-medium text-[#1E6B38]">
+                <span className="rounded-full bg-[#E6F4EA] px-2.5 py-1">
+                  Cahaya cukup
+                </span>
+                <span className="rounded-full bg-[#E6F4EA] px-2.5 py-1">
+                  Fokus ke bercak daun
+                </span>
+                <span className="rounded-full bg-[#E6F4EA] px-2.5 py-1">
+                  Jarak 15–30 cm
+                </span>
               </div>
-            </>
+            </div>
           )}
         </div>
 
@@ -933,6 +877,7 @@ export default function ScanPage() {
               disabled={isScanning}
               onClick={() => {
                 setApiResult(null);
+                setScanError(null);
                 startCamera(facingMode);
               }}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-[16px] bg-[#D97706] px-4 py-3.5 text-[13px] font-semibold text-white transition-all hover:bg-[#B45309] active:scale-[0.98]"
@@ -940,7 +885,7 @@ export default function ScanPage() {
               <Camera className="size-4" />
               <span>{t.retakeNow}</span>
             </button>
-          ) : (
+          ) : apiResult ? (
             <button
               type="button"
               disabled={isScanning || savedToSchedule}
@@ -952,9 +897,30 @@ export default function ScanPage() {
               }`}
             >
               {savedToSchedule && <Check className="size-4" />}
-              <span>
-                {savedToSchedule ? t.savedSchedule : t.saveSchedule}
-              </span>
+              <span>{savedToSchedule ? t.savedSchedule : t.saveSchedule}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={() =>
+                cameraStatus === "active"
+                  ? handleCaptureAndScan()
+                  : fileInputRef.current?.click()
+              }
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-[16px] bg-[#1E6B38] px-4 py-3.5 text-[13px] font-semibold text-white transition-all hover:bg-[#143D22] active:scale-[0.98] disabled:opacity-70"
+            >
+              {cameraStatus === "active" ? (
+                <>
+                  <Camera className="size-4" />
+                  <span>{t.captureAndScan}</span>
+                </>
+              ) : (
+                <>
+                  <ImagePlus className="size-4" />
+                  <span>{t.uploadPhoto}</span>
+                </>
+              )}
             </button>
           )}
           <Link
