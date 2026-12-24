@@ -1,5 +1,18 @@
 # Catatan perubahan kontrak
 
+## v1.4 (riwayat Asisten AI tersimpan; 25 Desember 2026)
+
+Perubahan kontrak:
+
+- **Asisten (`06`)**: menambahkan `GET /api/v1/asisten/chat?lahan_id=...` untuk memuat percakapan terbaru milik pengguna.
+- **Asisten (`06`)**: pesan petani dan balasan asisten disimpan di Supabase dan percakapan dilanjutkan melalui `percakapan_id`.
+- **Database**: skema percakapan dan pesan ditambahkan melalui migration `20261225010000_create_asisten_chat.sql`, dengan isolasi data berdasarkan pengguna dan lahan.
+
+Catatan implementasi:
+
+- Terapkan migration pada project Supabase sebelum menjalankan fitur chat.
+- AI Agent tetap stateless; backend mengirim riwayat yang tersimpan pada setiap request.
+
 ## v1.3 (perbaikan integrasi cuaca BMKG; 21 Desember 2026)
 
 Perubahan kontrak:
