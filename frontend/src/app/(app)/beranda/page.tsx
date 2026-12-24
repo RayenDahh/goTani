@@ -26,6 +26,7 @@ import {
 } from "@/api";
 import { useGoTani } from "@/context/GoTaniContext";
 import { useToast } from "@/components/ToastProvider";
+import { getJakartaTodayIso } from "@/lib/date";
 import { getUiText } from "@/lib/i18n";
 
 const FORECAST_3D = [
@@ -92,7 +93,11 @@ export default function BerandaPage() {
     };
   }, []);
 
-  const todayTasks = schedules.filter((s) => s.dayNum === "11");
+  const todayIso = getJakartaTodayIso();
+  const todayDayNum = todayIso.slice(8, 10);
+  const todayTasks = schedules.filter((s) =>
+    s.tanggal ? s.tanggal === todayIso : s.dayNum === todayDayNum
+  );
   const remainingCount = todayTasks.filter((s) => s.status !== "Selesai").length;
 
   const weatherTemp = dashboardWeather
