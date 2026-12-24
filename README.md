@@ -86,6 +86,7 @@ goTani/
 ## Dokumen
 
 - Kontrak API: `docs/contracts/README.md`
+- Panduan setup lokal AI untuk tim: `docs/PANDUAN-SETUP-TIM-AI.md`
 - Pengaturan GitHub: `docs/SETUP-GITHUB.md`
 - Rencana sprint: `docs/SPRINT-2.md` dan `docs/ISSUES-SPRINT-2.md`
 - Perubahan kontrak: `docs/CHANGELOG-kontrak.md`
