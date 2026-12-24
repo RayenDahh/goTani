@@ -1,28 +1,39 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
   Check,
+  ImagePlus,
   Loader2,
-  Paperclip,
+  MapPin,
+  MessageSquarePlus,
+  Mic,
+  MicOff,
   Plus,
   Send,
+  ShieldCheck,
   Sparkles,
+  Volume2,
+  VolumeX,
   Wrench,
+  X,
 } from "lucide-react";
 import {
   getLatestAsistenChat,
   isUuid,
   sendAsistenChat,
+  uploadDiagnosisPhoto,
   type AksiDisarankanApi,
   type AsistenChatHistoryMessageApi,
   type JejakToolApi,
 } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
+import { RichAiText } from "@/components/RichAiText";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
 import { formatShortDayMonthId } from "@/lib/date";
@@ -58,12 +69,48 @@ interface ProposedAction {
 interface ChatTurn {
   id: string;
   userText: string;
+  userImagePreview?: string | null;
   duration: string;
   thinking: boolean;
   steps: ToolStep[];
   replyText?: string;
+  rujukPenyuluh?: boolean;
   actions: ProposedAction[];
 }
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+const THINKING_PIPELINE = [
+  {
+    tool: "ambil_jadwal_lahan",
+    title: "Membaca Konteks & Jadwal Lahan",
+    desc: "Memeriksa fase tanam, riwayat diagnosa, dan agenda mendatang di Supabase",
+  },
+  {
+    tool: "cek_cuaca",
+    title: "Memeriksa Prakiraan BMKG Kuningan",
+    desc: "Menarik data suhu, kelembapan, dan potensi hujan 3 hari ke depan",
+  },
+  {
+    tool: "cari_pengetahuan",
+    title: "Mencari Basis Pengetahuan PHT (Hybrid RAG)",
+    desc: "Mencocokkan pedoman Kementan & BB Padi melalui pgvector Supabase",
+  },
+  {
+    tool: "usulkan_jadwal",
+    title: "Menyusun Jawaban & Rencana Aksi",
+    desc: "Memverifikasi guardrail keamanan PHT dan menyiapkan persetujuan petani",
+  },
+];
 
 function mapApiActionsToUi(
   rawActions: unknown,
@@ -181,6 +228,7 @@ function mapStoredMessages(
     const turn = turns[turns.length - 1];
     if (!turn || turn.replyText) continue;
     turn.replyText = message.teks;
+    turn.rujukPenyuluh = Boolean(message.metadata.rujuk_penyuluh);
 
     const storedSteps = parseStoredToolTrace(message.metadata.jejak_tool);
     if (storedSteps.length > 0) {
@@ -197,30 +245,76 @@ function mapStoredMessages(
   return turns;
 }
 
-export default function AsistenPage() {
+function AsistenPageContent() {
+  const searchParams = useSearchParams();
   const { showToast } = useToast();
   const {
     language,
     lands,
     activeLandId,
     apiMode,
+    preferences,
     setActiveLandId,
     addSchedule,
     rescheduleSchedule,
     recordAiAction,
   } = useGoTani();
   const t = getUiText(language).asisten;
+
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState("");
   const [isBusy, setIsBusy] = useState(false);
+  const [thinkingStage, setThinkingStage] = useState(0);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [percakapanId, setPercakapanId] = useState<string | null>(null);
+  const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  const [attachedPreview, setAttachedPreview] = useState<string | null>(null);
+  const [isListening, setIsListening] = useState(false);
+  const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null);
+
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const prefilledPromptRef = useRef<string | null>(null);
 
   const realLands = useMemo(() => lands.filter((l) => isUuid(l.id)), [lands]);
   const activeLand =
     realLands.find((l) => l.id === activeLandId) ?? realLands[0] ?? null;
   const activeLandName = activeLand?.name;
+
+  // Prefill prompt jika diarahkan dari halaman Scan Penyakit (/asisten?prompt=...)
+  useEffect(() => {
+    const promptParam = searchParams.get("prompt");
+    if (promptParam && promptParam !== prefilledPromptRef.current) {
+      prefilledPromptRef.current = promptParam;
+      setInput(promptParam);
+    }
+  }, [searchParams]);
+
+  // Animasi progres langkah agentic selama Gemini berpikir
+  useEffect(() => {
+    if (!isBusy) {
+      setThinkingStage(0);
+      return;
+    }
+    setThinkingStage(0);
+    const interval = window.setInterval(() => {
+      setThinkingStage((prev) =>
+        prev < THINKING_PIPELINE.length - 1 ? prev + 1 : prev
+      );
+    }, 950);
+    return () => window.clearInterval(interval);
+  }, [isBusy]);
+
+  // Cleanup speech & preview URL saat unmount
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const quickPrompts = useMemo(() => {
     const label = activeLandName ?? "lahan padi saya";
@@ -277,9 +371,116 @@ export default function AsistenPage() {
     };
   }, [apiMode, activeLand, showToast]);
 
+  const clearAttachment = () => {
+    if (attachedPreview) {
+      URL.revokeObjectURL(attachedPreview);
+    }
+    setAttachedFile(null);
+    setAttachedPreview(null);
+  };
+
+  const handleAttachPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      showToast("Mohon pilih file gambar (JPG/PNG/WebP).", "info");
+      return;
+    }
+    if (attachedPreview) {
+      URL.revokeObjectURL(attachedPreview);
+    }
+    setAttachedFile(file);
+    setAttachedPreview(URL.createObjectURL(file));
+    e.target.value = "";
+  };
+
+  const handleToggleVoiceInput = () => {
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+
+    if (typeof window === "undefined") return;
+    const SpeechCtor =
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => BrowserSpeechRecognition;
+          webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+        }
+      ).SpeechRecognition ||
+      (
+        window as unknown as {
+          webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+        }
+      ).webkitSpeechRecognition;
+
+    if (!SpeechCtor) {
+      showToast(
+        "Browser ini belum mendukung input suara (Speech Recognition). Gunakan Chrome/Edge atau ketik langsung.",
+        "info"
+      );
+      return;
+    }
+
+    const recognition = new SpeechCtor();
+    recognition.lang = language === "en" ? "en-US" : "id-ID";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      }
+    };
+    recognition.onerror = () => {
+      setIsListening(false);
+      showToast("Gagal menangkap suara. Pastikan izin mikrofon aktif.", "info");
+    };
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    setIsListening(true);
+    recognition.start();
+    showToast("Mendengarkan suara Anda... Silakan bicara.", "info");
+  };
+
+  const handleToggleSpeak = (turnId: string, text: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      showToast("Browser tidak mendukung fitur baca suara.", "info");
+      return;
+    }
+
+    if (speakingTurnId === turnId) {
+      window.speechSynthesis.cancel();
+      setSpeakingTurnId(null);
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const cleanText = text.replace(/\*\*/g, "").replace(/[*#`]/g, "");
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.lang = language === "en" ? "en-US" : "id-ID";
+    utterance.rate = 1.0;
+    utterance.onend = () => setSpeakingTurnId(null);
+    utterance.onerror = () => setSpeakingTurnId(null);
+    setSpeakingTurnId(turnId);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const handleStartNewChat = () => {
+    setPercakapanId(null);
+    setTurns([]);
+    clearAttachment();
+    showToast("Sesi percakapan baru dimulai.", "info");
+  };
+
   const sendMessage = async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || isBusy || isLoadingHistory) return;
+    if ((!trimmed && !attachedFile) || isBusy || isLoadingHistory) return;
 
     if (apiMode !== "live") {
       showToast(
@@ -297,34 +498,42 @@ export default function AsistenPage() {
       return;
     }
 
+    const fileToUpload = attachedFile;
+    const previewForBubble = attachedPreview;
+    const effectiveMessage =
+      trimmed || "Tolong analisis foto tanaman padi ini dan beri saran PHT.";
+
     const id = `turn-${Date.now()}`;
     setInput("");
+    setAttachedFile(null);
+    setAttachedPreview(null);
     setIsBusy(true);
 
     setTurns((prev) => [
       ...prev,
       {
         id,
-        userText: trimmed,
+        userText: effectiveMessage,
+        userImagePreview: previewForBubble,
         duration: "...",
         thinking: true,
-        steps: [
-          {
-            title: "Menghubungi Agen AI GoTani",
-            desc: `Menganalisis pertanyaan, jadwal ${activeLand.name}, RAG PHT, dan cuaca BMKG`,
-            done: false,
-          },
-        ],
+        steps: [],
         actions: [],
       },
     ]);
 
     const startedAt = Date.now();
     try {
+      let signedImageUrl: string | null = null;
+      if (fileToUpload) {
+        signedImageUrl = await uploadDiagnosisPhoto(fileToUpload);
+      }
+
       const res = await sendAsistenChat({
         lahan_id: activeLand.id,
         percakapan_id: percakapanId,
-        pesan: trimmed,
+        pesan: effectiveMessage,
+        image_url: signedImageUrl,
       });
 
       setPercakapanId(res.percakapan_id);
@@ -365,6 +574,7 @@ export default function AsistenPage() {
                 duration: `${elapsed} dtk`,
                 steps: traceSteps,
                 replyText: res.balasan.teks,
+                rujukPenyuluh: res.balasan.rujuk_penyuluh,
                 actions: proposedActions,
               }
             : turn
@@ -464,17 +674,60 @@ export default function AsistenPage() {
 
   return (
     <div className="animate-fade-up mx-auto flex max-w-3xl flex-col gap-4 pb-20 lg:pb-6">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleAttachPhoto}
+        className="hidden"
+      />
+
       <PageHeader
         title={t.title}
         subtitle={t.subtitle}
         backHref="/beranda"
         rightSlot={
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6F4EA] px-2.5 py-1.5 text-[11px] font-semibold text-[#1E6B38]">
-            <span className="size-2 animate-pulse rounded-full bg-[#2E9E53]" />
-            {t.activeBadge}
-          </span>
+          <div className="flex items-center gap-2">
+            {turns.length > 0 && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={handleStartNewChat}
+                className="inline-flex items-center gap-1 rounded-full border border-[#C8E6D0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#1E6B38] transition-colors hover:bg-[#E6F4EA] disabled:opacity-50"
+              >
+                <MessageSquarePlus className="size-3.5" />
+                <span className="hidden sm:inline">Chat Baru</span>
+              </button>
+            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6F4EA] px-2.5 py-1.5 text-[11px] font-semibold text-[#1E6B38]">
+              <span className="size-2 animate-pulse rounded-full bg-[#2E9E53]" />
+              {t.activeBadge}
+            </span>
+          </div>
         }
       />
+
+      {/* Active Agent Context + Safety Guardrail Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] border border-[#C8E6D0] bg-white px-3.5 py-2.5 text-[11px] shadow-2xs">
+        <div className="flex flex-wrap items-center gap-2 text-[#162619]">
+          <MapPin className="size-3.5 shrink-0 text-[#1E6B38]" />
+          {activeLand ? (
+            <span>
+              <strong>{activeLand.name}</strong> ({activeLand.variety}) •{" "}
+              {activeLand.phase} •{" "}
+              <span className="font-mono text-[10px] text-[#1E6B38]">
+                BMKG {activeLand.kodeAdm4 ?? "32.08.09.1002"}
+              </span>
+            </span>
+          ) : (
+            <span className="text-[#546658]">Belum ada lahan aktif</span>
+          )}
+        </div>
+        <span className="inline-flex items-center gap-1 rounded-full bg-[#E6F4EA] px-2.5 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
+          <ShieldCheck className="size-3" />
+          <span>Guardrail PHT: Tanpa Dosis Pestisida Kimia</span>
+        </span>
+      </div>
 
       {/* Active Land Selector */}
       {realLands.length > 1 && (
@@ -541,12 +794,12 @@ export default function AsistenPage() {
           <div className="rounded-[20px] border border-dashed border-[#C8E6D0] bg-white p-8 text-center">
             <Sparkles className="mx-auto size-6 text-[#1E6B38]" />
             <p className="mt-2 text-[14px] font-bold text-[#162619]">
-              Mulai Konsultasi dengan Agen AI GoTani
+              Mulai Konsultasi Multimodal dengan Agen AI GoTani
             </p>
             <p className="mx-auto mt-1 max-w-md text-[12px] text-[#546658]">
-              Tanyakan tentang cuaca BMKG, cek bentrok jadwal, gejala hama/penyakit
-              padi, atau minta dibuatkan/digeser jadwal perawatan untuk{" "}
-              {activeLand?.name ?? "lahan Anda"}.
+              Ketik pertanyaan, gunakan suara (🎤), atau lampirkan foto daun (🖼️)
+              untuk menganalisis cuaca BMKG, cek bentrok jadwal, dan mencari
+              panduan PHT Hybrid RAG untuk {activeLand?.name ?? "lahan Anda"}.
             </p>
           </div>
         ) : (
@@ -554,12 +807,31 @@ export default function AsistenPage() {
             const allTurnApproved =
               turn.actions.length > 0 &&
               turn.actions.every((a) => a.approved);
+            const activeSteps: ToolStep[] = turn.thinking
+              ? THINKING_PIPELINE.slice(0, thinkingStage + 1).map(
+                  (stage, idx) => ({
+                    tool: stage.tool,
+                    title: stage.title,
+                    desc: stage.desc,
+                    done: idx < thinkingStage,
+                  })
+                )
+              : turn.steps;
+
             return (
               <div key={turn.id} className="animate-fade-up space-y-3">
                 {/* User Message */}
                 <div className="flex justify-end">
-                  <div className="max-w-[85%] rounded-[18px] rounded-br-[4px] bg-[#1E6B38] px-3.5 py-3 text-[12.5px] leading-[18px] text-white sm:max-w-md">
-                    {turn.userText}
+                  <div className="max-w-[85%] space-y-2 rounded-[18px] rounded-br-[4px] bg-[#1E6B38] px-3.5 py-3 text-[12.5px] leading-[18px] text-white sm:max-w-md">
+                    {turn.userImagePreview && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={turn.userImagePreview}
+                        alt="Lampiran foto daun petani"
+                        className="max-h-44 w-full rounded-[12px] object-cover ring-1 ring-white/25"
+                      />
+                    )}
+                    <p>{turn.userText}</p>
                   </div>
                 </div>
 
@@ -571,19 +843,48 @@ export default function AsistenPage() {
                       <span className="text-[12px] font-semibold text-[#143D22]">
                         {turn.thinking
                           ? "Agen GoTani sedang memanggil tools & menganalisis..."
-                          : turn.steps.length > 0
-                            ? `Jejak Eksekusi Agen AI (${turn.steps.length} langkah)`
+                          : activeSteps.length > 0
+                            ? `Jejak Eksekusi Agen AI (${activeSteps.length} langkah)`
                             : "Percakapan tersimpan"}
                       </span>
                     </div>
-                    <span className="rounded-full bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
-                      {turn.duration}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {turn.replyText && preferences.voiceReply && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleToggleSpeak(turn.id, turn.replyText!)
+                          }
+                          aria-label={
+                            speakingTurnId === turn.id
+                              ? "Hentikan suara"
+                              : "Bacakan jawaban AI"
+                          }
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                            speakingTurnId === turn.id
+                              ? "bg-[#1E6B38] text-white"
+                              : "bg-[#F6F8F4] text-[#1E6B38] hover:bg-[#E6F4EA]"
+                          }`}
+                        >
+                          {speakingTurnId === turn.id ? (
+                            <VolumeX className="size-3" />
+                          ) : (
+                            <Volume2 className="size-3" />
+                          )}
+                          <span>
+                            {speakingTurnId === turn.id ? "Berhenti" : "Dengar"}
+                          </span>
+                        </button>
+                      )}
+                      <span className="rounded-full bg-[#E6F4EA] px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
+                        {turn.duration}
+                      </span>
+                    </div>
                   </div>
 
-                  {turn.steps.length > 0 && (
+                  {activeSteps.length > 0 && (
                     <div className="space-y-2">
-                      {turn.steps.map((step, stepIdx) => {
+                      {activeSteps.map((step, stepIdx) => {
                         const isFallback =
                           step.status === "fallback" || step.status === "error";
                         return (
@@ -648,10 +949,17 @@ export default function AsistenPage() {
                     </div>
                   )}
 
-                  {turn.replyText && (
-                    <p className="whitespace-pre-line pt-1 text-[12.5px] leading-[19px] text-[#162619]">
-                      {turn.replyText}
-                    </p>
+                  {turn.replyText && <RichAiText text={turn.replyText} />}
+
+                  {turn.rujukPenyuluh && (
+                    <div className="flex items-start gap-2 rounded-[12px] border border-[#FCD34D] bg-[#FEF3C7]/60 px-3 py-2 text-[11px] font-medium text-[#92400E]">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                      <span>
+                        Disarankan konsultasi langsung dengan Penyuluh Pertanian
+                        Lapangan (PPL / POPT) kecamatan setempat sebelum
+                        tindakan kimiawi.
+                      </span>
+                    </div>
                   )}
                 </section>
 
@@ -771,42 +1079,123 @@ export default function AsistenPage() {
         <div ref={bottomRef} />
       </div>
 
-      {/* Floating Chat Input Bar */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          sendMessage(input);
-        }}
-        className="sticky bottom-24 z-20 mt-2 flex h-14 items-center gap-2.5 rounded-[28px] border border-[#E2E8DF] bg-white py-2 pl-3.5 pr-2 shadow-[0px_8px_24px_0px_rgba(20,61,33,0.14)] lg:bottom-6"
-      >
-        <Link
-          href="/scan"
-          aria-label="Lampirkan foto tanaman"
-          className="flex size-8 shrink-0 items-center justify-center rounded-full text-[#546658] hover:bg-[#F6F8F4] hover:text-[#1E6B38]"
+      {/* Floating Multimodal + Voice Chat Input Bar */}
+      <div className="sticky bottom-24 z-20 mt-2 space-y-2 lg:bottom-6">
+        {attachedPreview && (
+          <div className="flex items-center gap-2.5 rounded-[18px] border border-[#C8E6D0] bg-white px-3 py-2 shadow-md">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={attachedPreview}
+              alt="Pratinjau lampiran foto"
+              className="size-12 rounded-[10px] object-cover"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[12px] font-semibold text-[#162619]">
+                {attachedFile?.name ?? "Foto tanaman terlampir"}
+              </p>
+              <p className="text-[10.5px] text-[#546658]">
+                Akan dianalisis oleh Gemini Vision bersama pertanyaan Anda
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={clearAttachment}
+              aria-label="Hapus lampiran foto"
+              className="rounded-full p-1 text-[#859689] hover:bg-[#FEE2E2] hover:text-[#DC2626]"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+        )}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void sendMessage(input);
+          }}
+          className="flex h-14 items-center gap-1.5 rounded-[28px] border border-[#E2E8DF] bg-white py-2 pl-2.5 pr-2 shadow-[0px_8px_24px_0px_rgba(20,61,33,0.14)]"
         >
-          <Paperclip className="size-[18px]" />
-        </Link>
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          disabled={isBusy || isLoadingHistory || !activeLand}
-          placeholder="Beri perintah ke Agen AI..."
-          className="flex-1 bg-transparent text-[12.5px] text-[#162619] outline-none placeholder:text-[#859689] disabled:opacity-60"
-        />
-        <button
-          type="submit"
-          disabled={isBusy || isLoadingHistory || !input.trim() || !activeLand}
-          aria-label="Kirim pesan"
-          className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-white transition-all hover:bg-[#143D22] active:scale-95 disabled:opacity-50"
-        >
-          {isBusy ? (
-            <Loader2 className="size-4 animate-spin" />
-          ) : (
-            <Send className="size-4" />
-          )}
-        </button>
-      </form>
+          <button
+            type="button"
+            disabled={isBusy || isLoadingHistory || !activeLand}
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Lampirkan foto tanaman"
+            title="Lampirkan foto daun (Multimodal AI)"
+            className={`flex size-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
+              attachedFile
+                ? "bg-[#E6F4EA] text-[#1E6B38]"
+                : "text-[#546658] hover:bg-[#F6F8F4] hover:text-[#1E6B38]"
+            }`}
+          >
+            <ImagePlus className="size-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            disabled={isBusy || isLoadingHistory || !activeLand}
+            onClick={handleToggleVoiceInput}
+            aria-label={isListening ? "Hentikan rekaman suara" : "Input suara"}
+            title="Perintah suara (Bahasa Indonesia)"
+            className={`flex size-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
+              isListening
+                ? "animate-pulse bg-[#FEE2E2] text-[#DC2626]"
+                : "text-[#546658] hover:bg-[#F6F8F4] hover:text-[#1E6B38]"
+            }`}
+          >
+            {isListening ? (
+              <MicOff className="size-[18px]" />
+            ) : (
+              <Mic className="size-[18px]" />
+            )}
+          </button>
+
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            disabled={isBusy || isLoadingHistory || !activeLand}
+            placeholder={
+              isListening
+                ? "Mendengarkan suara Anda..."
+                : "Tanya cuaca, jadwal, PHT, atau kirim foto..."
+            }
+            className="min-w-0 flex-1 bg-transparent px-1 text-[12.5px] text-[#162619] outline-none placeholder:text-[#859689] disabled:opacity-60"
+          />
+
+          <button
+            type="submit"
+            disabled={
+              isBusy ||
+              isLoadingHistory ||
+              (!input.trim() && !attachedFile) ||
+              !activeLand
+            }
+            aria-label="Kirim pesan"
+            className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#1E6B38] text-white transition-all hover:bg-[#143D22] active:scale-95 disabled:opacity-50"
+          >
+            {isBusy ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Send className="size-4" />
+            )}
+          </button>
+        </form>
+      </div>
     </div>
+  );
+}
+
+export default function AsistenPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center py-12 text-[12.5px] text-[#546658]">
+          <Loader2 className="mr-2 size-4 animate-spin text-[#1E6B38]" />
+          <span>Memuat Agen AI GoTani...</span>
+        </div>
+      }
+    >
+      <AsistenPageContent />
+    </Suspense>
   );
 }

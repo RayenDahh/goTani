@@ -6,6 +6,7 @@ import {
 } from "../middleware/requireAuth.js";
 
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
+import { enforcePesticideGuardrailList } from "../lib/pesticideGuardrail.js";
 import { parseToolTrace } from "../lib/toolTrace.js";
 import { extractOwnedPadiImagePath } from "../lib/ownedPadiImage.js";
 
@@ -679,9 +680,19 @@ router.post(
                 );
             }
 
-            const rekomendasiPht = confidenceRendah
+            const rawPhtList = confidenceRendah
                 ? []
                 : rawRecommendations.map(item => item.trim());
+            const phtGuardrail = enforcePesticideGuardrailList(
+                rawPhtList,
+                bahasa
+            );
+            const rekomendasiPht = phtGuardrail.sanitizedItems;
+            const rujukPenyuluhFinal =
+                rujukPenyuluh || phtGuardrail.triggered;
+            const alasanRujukanSafe = phtGuardrail.triggered && !alasanRujukanFinal
+                ? "Rekomendasi melibatkan pengendalian kimiawi; konsultasikan takaran aman dengan PPL setempat."
+                : alasanRujukanFinal;
 
             const analisisCuaca = agentData.analisis_cuaca;
 
@@ -709,6 +720,16 @@ router.post(
             }
 
             const jejakTool = parseToolTrace(agentData.jejak_tool);
+            if (phtGuardrail.triggered) {
+                jejakTool.push({
+                    tool: "guardrail_pestisida",
+                    label: "Guardrail Anti-Dosis Pestisida",
+                    status: "fallback",
+                    durasi_ms: 1,
+                    ringkasan: "Takaran pestisida disensor otomatis dan rujukan PPL diaktifkan.",
+                    sumber: "Deterministic Safety Guardrail"
+                });
+            }
 
             // 9. Simpan hasil diagnosis hanya melalui backend tepercaya.
             const disclaimer = getDisclaimer(bahasa);
@@ -730,8 +751,8 @@ router.post(
                         status_keyakinan: statusKeyakinan,
                         perlu_foto_ulang: perluFotoUlang,
                         pesan_foto_ulang: pesanFotoUlang,
-                        rujuk_penyuluh: rujukPenyuluh,
-                        alasan_rujukan: alasanRujukanFinal,
+                        rujuk_penyuluh: rujukPenyuluhFinal,
+                        alasan_rujukan: alasanRujukanSafe,
                         analisis_cuaca: analisisCuaca,
                         rekomendasi_pht: rekomendasiPht,
                         disclaimer
@@ -767,8 +788,8 @@ router.post(
                         status_keyakinan: statusKeyakinan,
                         perlu_foto_ulang: perluFotoUlang,
                         pesan_foto_ulang: pesanFotoUlang,
-                        rujuk_penyuluh: rujukPenyuluh,
-                        alasan_rujukan: alasanRujukanFinal
+                        rujuk_penyuluh: rujukPenyuluhFinal,
+                        alasan_rujukan: alasanRujukanSafe
                     },
                     analisis_cuaca: analisisCuaca,
                     rekomendasi_pht: rekomendasiPht,
