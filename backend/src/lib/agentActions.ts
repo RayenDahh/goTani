@@ -91,20 +91,25 @@ export function parseAgentActions(value: unknown): AgentAction[] | null {
             if (
                 !isValidDate(tanggal) ||
                 typeof aktivitas !== "string" ||
-                !aktivitas.trim() ||
-                !isOneOf(JENIS_AKTIVITAS, jenis_aktivitas) ||
-                !isOneOf(PRIORITAS, prioritas)
+                !aktivitas.trim()
             ) {
                 continue;
             }
+
+            const safeJenisAktivitas = isOneOf(JENIS_AKTIVITAS, jenis_aktivitas)
+                ? jenis_aktivitas
+                : "lainnya";
+            const safePrioritas: PrioritasValue = isOneOf(PRIORITAS, prioritas)
+                ? prioritas
+                : "sedang";
 
             actions.push({
                 tipe: "buat_jadwal",
                 data: {
                     tanggal,
                     aktivitas: aktivitas.trim().slice(0, 160),
-                    jenis_aktivitas,
-                    prioritas,
+                    jenis_aktivitas: safeJenisAktivitas,
+                    prioritas: safePrioritas,
                     alasan:
                         typeof alasan === "string" && alasan.trim()
                             ? alasan.trim().slice(0, 300)
