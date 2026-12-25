@@ -50,6 +50,17 @@ interface LahanRow {
     archived_at: string | null;
 }
 
+function deriveFaseTanam(usiaHst: number | null): string {
+    if (usiaHst === null || usiaHst <= 14) return "persemaian";
+    if (usiaHst <= 45) return "vegetatif";
+    if (usiaHst <= 55) return "primordia";
+    if (usiaHst <= 70) return "bunting";
+    if (usiaHst <= 80) return "berbunga";
+    if (usiaHst <= 95) return "pengisian_bulir";
+    if (usiaHst <= 110) return "pemasakan";
+    return "panen";
+}
+
 function sendError(
     res: Response,
     status: number,
@@ -144,7 +155,7 @@ function mapLahan(row: LahanRow) {
         lon: row.lon,
         tanggal_mulai_tanam: row.tanggal_mulai_tanam,
         usia_hst: calculateUsiaHst(row.tanggal_mulai_tanam),
-        fase_tanam: row.fase_tanam,
+        fase_tanam: row.fase_tanam ?? deriveFaseTanam(calculateUsiaHst(row.tanggal_mulai_tanam)),
         estimasi_panen: row.estimasi_panen
     };
 }
@@ -376,7 +387,8 @@ router.post(
                     luas_lahan_m2: luas,
                     komoditas: "padi",
                     varietas_padi: textValues.varietas_padi,
-                    tanggal_mulai_tanam: tanggal
+                    tanggal_mulai_tanam: tanggal,
+                    fase_tanam: deriveFaseTanam(calculateUsiaHst(tanggal))
                 })
                 .select("id, estimasi_panen")
                 .single();
