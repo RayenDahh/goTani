@@ -61,6 +61,25 @@ function deriveFaseTanam(usiaHst: number | null): string {
     return "panen";
 }
 
+function estimateHarvestDate(
+    tanggalMulaiTanam: string,
+    komoditas = "padi"
+): string | null {
+    const startMs = Date.parse(`${tanggalMulaiTanam}T00:00:00.000Z`);
+    if (!Number.isFinite(startMs)) return null;
+    const normalized = komoditas.trim().toLowerCase();
+    const cycleDays = normalized.includes("bawang")
+        ? 70
+        : normalized.includes("cabai")
+            ? 90
+            : normalized.includes("ubi")
+                ? 105
+                : 115;
+    return new Date(startMs + cycleDays * 86_400_000).toISOString().slice(0, 10);
+}
+
+const ADM4_PATTERN = /^\d{2}\.\d{2}\.\d{2}\.\d{4}$/;
+
 function sendError(
     res: Response,
     status: number,
@@ -155,8 +174,10 @@ function mapLahan(row: LahanRow) {
         lon: row.lon,
         tanggal_mulai_tanam: row.tanggal_mulai_tanam,
         usia_hst: calculateUsiaHst(row.tanggal_mulai_tanam),
-        fase_tanam: row.fase_tanam ?? deriveFaseTanam(calculateUsiaHst(row.tanggal_mulai_tanam)),
-        estimasi_panen: row.estimasi_panen
+        fase_tanam: deriveFaseTanam(calculateUsiaHst(row.tanggal_mulai_tanam)),
+        estimasi_panen:
+            row.estimasi_panen ??
+            estimateHarvestDate(row.tanggal_mulai_tanam, row.komoditas)
     };
 }
 
@@ -257,6 +278,7 @@ router.post(
                 "lat",
                 "lon",
                 "luas_lahan_m2",
+                "komoditas",
                 "varietas_padi",
                 "tanggal_mulai_tanam"
             ];
@@ -298,6 +320,26 @@ router.post(
                 }
 
                 textValues[field] = value.trim();
+            }
+
+            if (!ADM4_PATTERN.test(textValues.kode_adm4)) {
+                return validationError(
+                    "Format kode_adm4 tidak valid (contoh: 32.08.09.1002)."
+                );
+            }
+
+            let komoditasValue = "padi";
+            if (input.komoditas !== undefined && input.komoditas !== null) {
+                if (
+                    typeof input.komoditas !== "string" ||
+                    !input.komoditas.trim() ||
+                    input.komoditas.trim().length > 50
+                ) {
+                    return validationError(
+                        "Field komoditas harus berupa teks maksimal 50 karakter."
+                    );
+                }
+                komoditasValue = input.komoditas.trim().toLowerCase();
             }
 
             // Validasi luas lahan
@@ -385,10 +427,11 @@ router.post(
                     lat,
                     lon,
                     luas_lahan_m2: luas,
-                    komoditas: "padi",
+                    komoditas: komoditasValue,
                     varietas_padi: textValues.varietas_padi,
                     tanggal_mulai_tanam: tanggal,
-                    fase_tanam: deriveFaseTanam(calculateUsiaHst(tanggal))
+                    fase_tanam: deriveFaseTanam(calculateUsiaHst(tanggal)),
+                    estimasi_panen: estimateHarvestDate(tanggal, komoditasValue)
                 })
                 .select("id, estimasi_panen")
                 .single();
@@ -486,6 +529,7 @@ router.patch(
                 "lat",
                 "lon",
                 "luas_lahan_m2",
+                "komoditas",
                 "varietas_padi",
                 "tanggal_mulai_tanam",
                 "buat_ulang_jadwal_otomatis"
@@ -568,6 +612,7 @@ router.patch(
                 | "kecamatan"
                 | "desa"
                 | "kode_adm4"
+                | "komoditas"
                 | "varietas_padi";
 
             const textFields: EditableTextField[] = [
@@ -577,6 +622,7 @@ router.patch(
                 "kecamatan",
                 "desa",
                 "kode_adm4",
+                "komoditas",
                 "varietas_padi"
             ];
 
@@ -588,6 +634,8 @@ router.patch(
                     | "lat"
                     | "lon"
                     | "tanggal_mulai_tanam"
+                    | "fase_tanam"
+                    | "estimasi_panen"
                 >
             > = {};
 
@@ -606,7 +654,15 @@ router.patch(
                     );
                 }
 
-                updates[field] = value.trim();
+                const trimmed = value.trim();
+                if (field === "kode_adm4" && !ADM4_PATTERN.test(trimmed)) {
+                    return validationError(
+                        "Format kode_adm4 tidak valid (contoh: 32.08.09.1002)."
+                    );
+                }
+
+                updates[field] =
+                    field === "komoditas" ? trimmed.toLowerCase() : trimmed;
             }
 
             // Validasi luas lahan.
@@ -653,6 +709,16 @@ router.patch(
                 }
 
                 updates.tanggal_mulai_tanam = tanggal;
+                updates.fase_tanam = deriveFaseTanam(calculateUsiaHst(tanggal));
+                updates.estimasi_panen = estimateHarvestDate(
+                    tanggal,
+                    updates.komoditas ?? current.komoditas
+                );
+            } else if (updates.komoditas) {
+                updates.estimasi_panen = estimateHarvestDate(
+                    current.tanggal_mulai_tanam,
+                    updates.komoditas
+                );
             }
 
             // Validasi koordinat berdasarkan gabungan data lama dan baru.

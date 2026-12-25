@@ -6,15 +6,34 @@ import {
 } from "../middleware/requireAuth.js";
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
 import { parseAgentActions } from "../lib/agentActions.js";
-import { enforcePesticideGuardrail } from "../lib/pesticideGuardrail.js";
+import {
+    enforcePesticideGuardrail,
+    enforcePesticideGuardrailOnActions
+} from "../lib/pesticideGuardrail.js";
 import { parseToolTrace } from "../lib/toolTrace.js";
 import { extractOwnedPadiImagePath } from "../lib/ownedPadiImage.js";
 
 const router = Router();
 const MAX_MESSAGE_LENGTH = 4_000;
 const MAX_HISTORY_MESSAGES = 20;
-const DISCLAIMER =
-    "Jawaban ini bantuan AI dan bukan pengganti penyuluh.";
+
+function getAsistenDisclaimer(language: "id" | "en"): string {
+    if (language === "en") {
+        return "This answer is AI-assisted and does not replace an agricultural extension officer.";
+    }
+    return "Jawaban ini bantuan AI dan bukan pengganti penyuluh.";
+}
+
+function deriveFaseTanam(usiaHst: number | null): string {
+    if (usiaHst === null || usiaHst <= 14) return "persemaian";
+    if (usiaHst <= 45) return "vegetatif";
+    if (usiaHst <= 55) return "primordia";
+    if (usiaHst <= 70) return "bunting";
+    if (usiaHst <= 80) return "berbunga";
+    if (usiaHst <= 95) return "pengisian_bulir";
+    if (usiaHst <= 110) return "pemasakan";
+    return "panen";
+}
 
 interface LahanRow {
     id: string;
@@ -121,7 +140,7 @@ router.get(
         if (!isUuid(lahanId)) {
             return sendError(
                 res,
-                400,
+                422,
                 "VALIDATION_ERROR",
                 "lahan_id wajib berupa UUID."
             );
@@ -223,7 +242,7 @@ router.post(
         const body: unknown = req.body;
 
         if (!isRecord(body)) {
-            return sendError(res, 400, "VALIDATION_ERROR", "Body request tidak valid.");
+            return sendError(res, 422, "VALIDATION_ERROR", "Body request tidak valid.");
         }
 
         const lahanId = body.lahan_id;
@@ -232,7 +251,7 @@ router.post(
         const imageUrl = body.image_url;
 
         if (!isUuid(lahanId)) {
-            return sendError(res, 400, "VALIDATION_ERROR", "lahan_id wajib berupa UUID.");
+            return sendError(res, 422, "VALIDATION_ERROR", "lahan_id wajib berupa UUID.");
         }
 
         if (
@@ -242,7 +261,7 @@ router.post(
         ) {
             return sendError(
                 res,
-                400,
+                422,
                 "VALIDATION_ERROR",
                 `pesan wajib diisi dan maksimal ${MAX_MESSAGE_LENGTH} karakter.`
             );
@@ -255,7 +274,7 @@ router.post(
         ) {
             return sendError(
                 res,
-                400,
+                422,
                 "VALIDATION_ERROR",
                 "percakapan_id tidak valid."
             );
@@ -266,7 +285,7 @@ router.post(
             imageUrl !== null &&
             (typeof imageUrl !== "string" || imageUrl.length > 4_096)
         ) {
-            return sendError(res, 400, "VALIDATION_ERROR", "image_url tidak valid.");
+            return sendError(res, 422, "VALIDATION_ERROR", "image_url tidak valid.");
         }
 
         const aiAgentUrl = process.env.AI_AGENT_URL?.trim();
@@ -361,7 +380,8 @@ router.post(
             signedImageUrl = signedImage.signedUrl;
         }
 
-        let conversationIdForRequest: string;
+        let existingConversationId: string | null = null;
+        let historyRows: Array<{ peran: string; teks: string }> = [];
 
         if (typeof conversationId === "string") {
             const { data: conversation, error: conversationError } =
@@ -387,76 +407,32 @@ router.post(
                 );
             }
 
-            conversationIdForRequest = conversation.id;
-        } else {
-            const { data: newConversation, error: createConversationError } =
-                await supabaseAdmin
-                    .from("percakapan")
-                    .insert({
-                        user_id: userId,
-                        lahan_id: lahanId,
-                        judul: message.trim().slice(0, 100)
-                    })
-                    .select("id")
-                    .single();
+            existingConversationId = conversation.id;
 
-            if (createConversationError || !newConversation) {
-                console.error(
-                    "Gagal membuat percakapan asisten:",
-                    createConversationError?.message
+            const { data: history, error: historyError } =
+                await getConversationMessages(
+                    supabase,
+                    conversation.id,
+                    MAX_HISTORY_MESSAGES
                 );
-                return sendError(res, 500, "INTERNAL_ERROR", "Gagal memulai percakapan.");
+
+            if (historyError) {
+                console.error("Gagal mengambil konteks percakapan:", historyError.message);
+                return sendError(res, 500, "INTERNAL_ERROR", "Gagal mengambil riwayat percakapan.");
             }
 
-            conversationIdForRequest = newConversation.id;
+            historyRows = (history ?? [])
+                .reverse()
+                .map((item: { peran: string; teks: string }) => ({
+                    peran: item.peran,
+                    teks: item.teks
+                }));
         }
 
-        const { data: history, error: historyError } =
-            await getConversationMessages(
-                supabase,
-                conversationIdForRequest,
-                MAX_HISTORY_MESSAGES
-            );
-
-        if (historyError) {
-            console.error("Gagal mengambil konteks percakapan:", historyError.message);
-            return sendError(res, 500, "INTERNAL_ERROR", "Gagal mengambil riwayat percakapan.");
-        }
-
-        const { error: userMessageError } = await supabaseAdmin
-            .from("pesan_percakapan")
-            .insert({
-                percakapan_id: conversationIdForRequest,
-                user_id: userId,
-                peran: "petani",
-                teks: message.trim(),
-                image_path: imagePath
-            });
-
-        if (userMessageError) {
-            console.error("Gagal menyimpan pesan petani:", userMessageError.message);
-            return sendError(res, 500, "INTERNAL_ERROR", "Gagal menyimpan pesan.");
-        }
-
-        const { error: markConversationActiveError } = await supabaseAdmin
-            .from("percakapan")
-            .update({ updated_at: new Date().toISOString() })
-            .eq("id", conversationIdForRequest)
-            .eq("user_id", userId)
-            .eq("lahan_id", lahanId);
-
-        if (markConversationActiveError) {
-            console.error(
-                "Gagal memperbarui waktu percakapan:",
-                markConversationActiveError.message
-            );
-            return sendError(
-                res,
-                500,
-                "INTERNAL_ERROR",
-                "Riwayat percakapan gagal diperbarui."
-            );
-        }
+        const bahasa = profile.bahasa === "en" ? "en" : "id";
+        const disclaimer = getAsistenDisclaimer(bahasa);
+        const usiaHst = calculateUsiaHst(lahan.tanggal_mulai_tanam);
+        const derivedFase = deriveFaseTanam(usiaHst);
 
         let agentResponse: globalThis.Response;
 
@@ -475,18 +451,13 @@ router.post(
                             lahan_id: lahan.id,
                             komoditas: lahan.komoditas,
                             varietas: lahan.varietas_padi,
-                            fase_tanam: lahan.fase_tanam,
-                            usia_hst: calculateUsiaHst(lahan.tanggal_mulai_tanam),
+                            fase_tanam: derivedFase,
+                            usia_hst: usiaHst,
                             lokasi_nama: `${lahan.kecamatan}, ${lahan.kabupaten}`,
                             kode_adm4: lahan.kode_adm4,
-                            bahasa: profile.bahasa === "en" ? "en" : "id"
+                            bahasa
                         },
-                        riwayat_percakapan: (history ?? [])
-                            .reverse()
-                            .map((item: { peran: string; teks: string }) => ({
-                                peran: item.peran,
-                                teks: item.teks
-                            })),
+                        riwayat_percakapan: historyRows,
                         pesan: message.trim(),
                         image_url: signedImageUrl
                     }),
@@ -535,24 +506,21 @@ router.post(
             isRecord(agentBody) && isRecord(agentBody.data)
                 ? agentBody.data.balasan
                 : null;
-        const actions =
+        const rawActions =
             isRecord(balasan)
-                ? parseAgentActions(balasan.aksi_disarankan)
-                : null;
+                ? (parseAgentActions(balasan.aksi_disarankan ?? []) ?? [])
+                : [];
         const confidence =
-            isRecord(balasan) && typeof balasan.tingkat_keyakinan === "number"
-                ? balasan.tingkat_keyakinan
+            isRecord(balasan) &&
+            typeof balasan.tingkat_keyakinan === "number" &&
+            Number.isFinite(balasan.tingkat_keyakinan)
+                ? Math.max(0, Math.min(1, balasan.tingkat_keyakinan))
                 : null;
 
         if (
             !isRecord(balasan) ||
             typeof balasan.teks !== "string" ||
-            !balasan.teks.trim() ||
-            (balasan.tingkat_keyakinan !== undefined &&
-                balasan.tingkat_keyakinan !== null &&
-                typeof balasan.tingkat_keyakinan !== "number") ||
-            typeof balasan.rujuk_penyuluh !== "boolean" ||
-            !actions
+            !balasan.teks.trim()
         ) {
             console.error("AI Agent mengembalikan bentuk balasan yang tidak valid.");
             return sendError(
@@ -563,21 +531,30 @@ router.post(
             );
         }
 
-        const bahasa = profile.bahasa === "en" ? "en" : "id";
-        const guardrail = enforcePesticideGuardrail(balasan.teks.trim(), bahasa);
+        const textGuardrail = enforcePesticideGuardrail(
+            balasan.teks.trim(),
+            bahasa
+        );
+        const actionGuardrail = enforcePesticideGuardrailOnActions(
+            rawActions,
+            bahasa
+        );
+        const guardrailTriggered =
+            textGuardrail.triggered || actionGuardrail.triggered;
 
         const normalizedReply = {
-            teks: guardrail.sanitizedText,
+            teks: textGuardrail.sanitizedText,
             tingkat_keyakinan: confidence,
-            rujuk_penyuluh: balasan.rujuk_penyuluh || guardrail.triggered,
-            aksi_disarankan: actions
+            rujuk_penyuluh:
+                Boolean(balasan.rujuk_penyuluh) || guardrailTriggered,
+            aksi_disarankan: actionGuardrail.sanitizedActions
         };
 
         const jejakTool = isRecord(agentBody) && isRecord(agentBody.data)
             ? parseToolTrace(agentBody.data.jejak_tool)
             : [];
 
-        if (guardrail.triggered) {
+        if (guardrailTriggered) {
             jejakTool.push({
                 tool: "guardrail_pestisida",
                 label: "Guardrail Anti-Dosis Pestisida",
@@ -586,6 +563,47 @@ router.post(
                 ringkasan: "Takaran pestisida disensor otomatis dan rujukan PPL diaktifkan.",
                 sumber: "Deterministic Safety Guardrail"
             });
+        }
+
+        // Simpan percakapan + pasangan pesan hanya setelah respons AI valid
+        // agar kegagalan/retry tidak meninggalkan pesan petani yatim di DB.
+        let conversationIdForRequest = existingConversationId;
+        if (!conversationIdForRequest) {
+            const { data: newConversation, error: createConversationError } =
+                await supabaseAdmin
+                    .from("percakapan")
+                    .insert({
+                        user_id: userId,
+                        lahan_id: lahanId,
+                        judul: message.trim().slice(0, 100)
+                    })
+                    .select("id")
+                    .single();
+
+            if (createConversationError || !newConversation) {
+                console.error(
+                    "Gagal membuat percakapan asisten:",
+                    createConversationError?.message
+                );
+                return sendError(res, 500, "INTERNAL_ERROR", "Gagal memulai percakapan.");
+            }
+
+            conversationIdForRequest = newConversation.id;
+        }
+
+        const { error: userMessageError } = await supabaseAdmin
+            .from("pesan_percakapan")
+            .insert({
+                percakapan_id: conversationIdForRequest,
+                user_id: userId,
+                peran: "petani",
+                teks: message.trim(),
+                image_path: imagePath
+            });
+
+        if (userMessageError) {
+            console.error("Gagal menyimpan pesan petani:", userMessageError.message);
+            return sendError(res, 500, "INTERNAL_ERROR", "Gagal menyimpan pesan.");
         }
 
         const { error: assistantMessageError } = await supabaseAdmin
@@ -599,7 +617,7 @@ router.post(
                 rujuk_penyuluh: normalizedReply.rujuk_penyuluh,
                 aksi_disarankan: normalizedReply.aksi_disarankan,
                 jejak_tool: jejakTool,
-                disclaimer: DISCLAIMER
+                disclaimer
             });
 
         if (assistantMessageError) {
@@ -635,7 +653,7 @@ router.post(
                 percakapan_id: conversationIdForRequest,
                 balasan: normalizedReply,
                 jejak_tool: jejakTool,
-                disclaimer: DISCLAIMER
+                disclaimer
             }
         });
     }

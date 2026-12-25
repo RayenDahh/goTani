@@ -5,7 +5,11 @@ import {
     type AuthenticatedRequest
 } from "../middleware/requireAuth.js";
 import { parseAgentActions } from "../lib/agentActions.js";
-import { enforcePesticideGuardrail } from "../lib/pesticideGuardrail.js";
+import {
+    enforcePesticideGuardrail,
+    enforcePesticideGuardrailList,
+    enforcePesticideGuardrailOnActions
+} from "../lib/pesticideGuardrail.js";
 import { parseToolTrace } from "../lib/toolTrace.js";
 
 const router = Router();
@@ -162,6 +166,24 @@ router.post(
 
         const bahasa = profile?.bahasa === "en" ? "en" : "id";
 
+        const usiaHst = calculateUsiaHst(lahan.tanggal_mulai_tanam);
+        const derivedFase =
+            usiaHst === null || usiaHst <= 14
+                ? "persemaian"
+                : usiaHst <= 45
+                    ? "vegetatif"
+                    : usiaHst <= 55
+                        ? "primordia"
+                        : usiaHst <= 70
+                            ? "bunting"
+                            : usiaHst <= 80
+                                ? "berbunga"
+                                : usiaHst <= 95
+                                    ? "pengisian_bulir"
+                                    : usiaHst <= 110
+                                        ? "pemasakan"
+                                        : "panen";
+
         let agentResponse: globalThis.Response;
         try {
             agentResponse = await fetch(
@@ -179,10 +201,8 @@ router.post(
                             nama_lahan: lahan.nama_lahan,
                             komoditas: lahan.komoditas,
                             varietas: lahan.varietas_padi,
-                            fase_tanam: lahan.fase_tanam,
-                            usia_hst: calculateUsiaHst(
-                                lahan.tanggal_mulai_tanam
-                            ),
+                            fase_tanam: derivedFase,
+                            usia_hst: usiaHst,
                             lokasi_nama: `${lahan.kecamatan}, ${lahan.kabupaten}`,
                             kode_adm4: lahan.kode_adm4,
                             bahasa
@@ -243,7 +263,7 @@ router.post(
             );
         }
 
-        const konflik = Array.isArray(data.konflik_terdeteksi)
+        const rawKonflik = Array.isArray(data.konflik_terdeteksi)
             ? data.konflik_terdeteksi
                   .filter(
                       (item): item is string =>
@@ -252,11 +272,26 @@ router.post(
                   .slice(0, 6)
             : [];
 
-        const aksi = parseAgentActions(data.aksi_disarankan) ?? [];
+        const rawAksi = parseAgentActions(data.aksi_disarankan) ?? [];
         const jejakTool = parseToolTrace(data.jejak_tool);
-        const guardrail = enforcePesticideGuardrail(data.ringkasan.trim(), bahasa);
+        const summaryGuardrail = enforcePesticideGuardrail(
+            data.ringkasan.trim(),
+            bahasa
+        );
+        const konflikGuardrail = enforcePesticideGuardrailList(
+            rawKonflik,
+            bahasa
+        );
+        const aksiGuardrail = enforcePesticideGuardrailOnActions(
+            rawAksi,
+            bahasa
+        );
+        const guardrailTriggered =
+            summaryGuardrail.triggered ||
+            konflikGuardrail.triggered ||
+            aksiGuardrail.triggered;
 
-        if (guardrail.triggered) {
+        if (guardrailTriggered) {
             jejakTool.push({
                 tool: "guardrail_pestisida",
                 label: "Guardrail Anti-Dosis Pestisida",
@@ -270,9 +305,9 @@ router.post(
         return res.status(200).json({
             status: "success",
             data: {
-                ringkasan: guardrail.sanitizedText,
-                konflik_terdeteksi: konflik,
-                aksi_disarankan: aksi,
+                ringkasan: summaryGuardrail.sanitizedText,
+                konflik_terdeteksi: konflikGuardrail.sanitizedItems,
+                aksi_disarankan: aksiGuardrail.sanitizedActions,
                 jejak_tool: jejakTool,
                 disclaimer:
                     bahasa === "en"

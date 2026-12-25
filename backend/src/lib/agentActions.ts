@@ -6,7 +6,6 @@ export const JENIS_AKTIVITAS = [
     "penyemprotan",
     "pengairan",
     "penyiangan",
-    "pengendalian_opt",
     "pemantauan",
     "panen",
     "lainnya"
@@ -96,8 +95,12 @@ export function parseAgentActions(value: unknown): AgentAction[] | null {
                 continue;
             }
 
-            const safeJenisAktivitas = isOneOf(JENIS_AKTIVITAS, jenis_aktivitas)
-                ? jenis_aktivitas
+            const normalizedJenis =
+                jenis_aktivitas === "pengendalian_opt"
+                    ? "penyemprotan"
+                    : jenis_aktivitas;
+            const safeJenisAktivitas = isOneOf(JENIS_AKTIVITAS, normalizedJenis)
+                ? normalizedJenis
                 : "lainnya";
             const safePrioritas: PrioritasValue = isOneOf(PRIORITAS, prioritas)
                 ? prioritas

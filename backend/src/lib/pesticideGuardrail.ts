@@ -1,3 +1,5 @@
+import type { AgentAction } from "./agentActions.js";
+
 export interface GuardrailResult {
     triggered: boolean;
     sanitizedText: string;
@@ -5,20 +7,20 @@ export interface GuardrailResult {
 }
 
 const CHEMICAL_CONTEXT_REGEX =
-    /\b(pestisida|insektisida|fungisida|herbisida|bakterisida|moluskisida|akarisida|rodentisida|racun\s+hama|bahan\s+aktif|semprot(?:an|kan)?|larut(?:kan|an))\b/i;
+    /\b(pestisida|insektisida|fungisida|herbisida|bakterisida|moluskisida|akarisida|rodentisida|racun\s+hama|bahan\s+aktif|semprot(?:an|kan)?|larut(?:kan|an)|pesticides?|insecticides?|fungicides?|herbicides?|bactericides?|molluscicides?|acaricides?|rodenticides?|agrochemicals?|chemical(?:s)?|active\s+ingredients?|spray(?:ing|ed)?|dilut(?:e|ed|ing|ion)|mix(?:ing|ed)?|drench(?:ing)?|dosis|takaran|dosages?|dose)\b/i;
 
 const DOSAGE_PATTERNS: Array<{ name: string; regex: RegExp }> = [
     {
         name: "volume_per_liquid_or_tank",
-        regex: /\b\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:ml|cc|gram|gr|g|sendok\s+makan|sdm|tutup\s+botol)\s*(?:\/|per)\s*(?:liter|l|ltr|tangki|tank|semprotan|ha|hektar)\b/gi
+        regex: /\b\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:ml|cc|gram|gr|g|sendok\s+makan|sdm|tutup\s+botol|tablespoons?|tbsp|teaspoons?|tsp|capfuls?|fl\s*oz|oz)\s*(?:\/|\bper\b|\bin\b)\s*(?:\d+(?:[.,]\d+)?\s*)?(?:liters?|litres?|ltr|l|tangki|tanks?|semprotan|sprayers?|gallons?|gal|ha|hektar|hectares?|acres?)\b/gi
     },
     {
-        name: "liter_or_kg_per_hectare",
-        regex: /\b\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:liter|l|kg|kilogram)\s*(?:\/|per)\s*(?:ha|hektar)\b/gi
+        name: "liter_or_kg_per_area",
+        regex: /\b\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:liters?|litres?|ltr|l|kg|kilograms?|lbs?)\s*(?:\/|\bper\b)\s*(?:ha|hektar|hectares?|acres?)\b/gi
     },
     {
         name: "explicit_dosage_phrase",
-        regex: /\b(?:dosis|takaran|konsentrasi)\s*(?:pestisida|insektisida|fungisida|herbisida|bakterisida|penyemprotan)?\s*(?:sebesar|sebanyak|adalah|:)?\s*\d+(?:[.,]\d+)?\s*(?:ml|cc|gram|gr|g|ppm|%)\b/gi
+        regex: /\b(?:dosis|takaran|konsentrasi|dosage|dose|rate|concentration)\s*(?:pestisida|insektisida|fungisida|herbisida|bakterisida|penyemprotan|pesticide|insecticide|fungicide|herbicide|bactericide|spray(?:ing)?)?\s*(?:sebesar|sebanyak|adalah|of|at|is|:)?\s*\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:ml|cc|gram|gr|g|kg|l|liter|litre|ppm|%)\b/gi
     }
 ];
 
@@ -37,14 +39,15 @@ function getSafetyFooter(language: "id" | "en"): string {
 }
 
 /**
- * Filter deterministik anti-dosis pestisida kimia.
+ * Filter deterministik anti-dosis pestisida kimia (Bahasa Indonesia & Inggris).
  * Jika teks menyebut konteks pestisida/penyemprotan sekaligus angka dosis/takaran,
  * pola takaran disensor dan flag `triggered = true` dikembalikan agar backend
  * memaksa `rujuk_penyuluh = true`.
  */
 export function enforcePesticideGuardrail(
     text: string,
-    language: "id" | "en" = "id"
+    language: "id" | "en" = "id",
+    options?: { includeFooter?: boolean }
 ): GuardrailResult {
     if (!text || !CHEMICAL_CONTEXT_REGEX.test(text)) {
         return {
@@ -75,10 +78,14 @@ export function enforcePesticideGuardrail(
         };
     }
 
-    const footer = getSafetyFooter(language);
-    const finalText = sanitized.includes("Guardrail Keamanan:")
-        ? sanitized
-        : `${sanitized}\n\n${footer}`;
+    const includeFooter = options?.includeFooter ?? true;
+    const hasFooter =
+        sanitized.includes("Guardrail Keamanan:") ||
+        sanitized.includes("Safety Guardrail:");
+    const finalText =
+        !includeFooter || hasFooter
+            ? sanitized
+            : `${sanitized}\n\n${getSafetyFooter(language)}`;
 
     return {
         triggered: true,
@@ -102,4 +109,56 @@ export function enforcePesticideGuardrailList(
     });
 
     return { triggered, sanitizedItems };
+}
+
+export function enforcePesticideGuardrailOnActions(
+    actions: AgentAction[],
+    language: "id" | "en" = "id"
+): { triggered: boolean; sanitizedActions: AgentAction[] } {
+    let triggered = false;
+
+    const sanitizedActions = actions.map(action => {
+        const titleCheck = enforcePesticideGuardrail(
+            action.data.aktivitas,
+            language,
+            { includeFooter: false }
+        );
+        const reasonCheck = action.data.alasan
+            ? enforcePesticideGuardrail(action.data.alasan, language, {
+                  includeFooter: false
+              })
+            : null;
+
+        if (!titleCheck.triggered && !reasonCheck?.triggered) {
+            return action;
+        }
+
+        triggered = true;
+
+        if (action.tipe === "buat_jadwal") {
+            return {
+                ...action,
+                data: {
+                    ...action.data,
+                    aktivitas: titleCheck.sanitizedText.slice(0, 160),
+                    alasan: reasonCheck
+                        ? reasonCheck.sanitizedText.slice(0, 300)
+                        : action.data.alasan
+                }
+            };
+        }
+
+        return {
+            ...action,
+            data: {
+                ...action.data,
+                aktivitas: titleCheck.sanitizedText.slice(0, 160),
+                alasan: reasonCheck
+                    ? reasonCheck.sanitizedText.slice(0, 300)
+                    : action.data.alasan
+            }
+        };
+    });
+
+    return { triggered, sanitizedActions };
 }

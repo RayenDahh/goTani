@@ -7,9 +7,16 @@ import { getNearestWilayah, getWilayah, type WilayahItemApi } from "@/api";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
+import { getJakartaTodayIso } from "@/lib/date";
 import { requestBrowserLocation } from "@/lib/geolocation";
 
 const COMMODITIES = ["Padi", "Cabai", "Ubi Jalar", "Bawang"];
+const DEFAULT_VARIETY_BY_COMMODITY: Record<string, string> = {
+  Padi: "Ciherang",
+  Cabai: "Rawit Merah",
+  "Ubi Jalar": "Cilembu",
+  Bawang: "Bima Brebes",
+};
 
 const FALLBACK_KECAMATAN: WilayahItemApi[] = [
   { kode: "32.08.09", nama: "Kuningan", lat: -6.9788, lon: 108.4771 },
@@ -50,9 +57,7 @@ export default function TambahLahanPage() {
   const [commodity, setCommodity] = useState("Padi");
   const [variety, setVariety] = useState("Ciherang");
   const [area, setArea] = useState("0.5 Ha");
-  const [startDate, setStartDate] = useState(
-    () => new Date().toISOString().slice(0, 10)
-  );
+  const [startDate, setStartDate] = useState(() => getJakartaTodayIso());
   const [aiMonitoring, setAiMonitoring] = useState(true);
 
   const [kecamatanList, setKecamatanList] =
@@ -232,7 +237,13 @@ export default function TambahLahanPage() {
                 <button
                   key={item}
                   type="button"
-                  onClick={() => setCommodity(item)}
+                  onClick={() => {
+                    setCommodity(item);
+                    const defaultVars = Object.values(DEFAULT_VARIETY_BY_COMMODITY);
+                    if (!variety.trim() || defaultVars.includes(variety.trim())) {
+                      setVariety(DEFAULT_VARIETY_BY_COMMODITY[item] ?? "");
+                    }
+                  }}
                   className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-all active:scale-95 ${
                     active
                       ? "bg-[#1E6B38] text-white"

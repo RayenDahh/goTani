@@ -19,10 +19,25 @@ import internalJadwalRoutes from "./routes/internal-jadwal.routes.js";
 const app = express();
 
 const PORT = Number(process.env.PORT) || 4000;
-const FRONTEND_URL =
-    process.env.FRONTEND_URL || "http://localhost:5173";
+const ALLOWED_ORIGINS = (process.env.FRONTEND_URL || "http://localhost:5173")
+    .split(",")
+    .map(origin => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
 
-app.use(cors({ origin: FRONTEND_URL }));
+app.use(
+    cors({
+        origin(origin, callback) {
+            if (!origin) {
+                return callback(null, true);
+            }
+            const normalized = origin.trim().replace(/\/+$/, "");
+            if (ALLOWED_ORIGINS.includes(normalized)) {
+                return callback(null, true);
+            }
+            return callback(null, false);
+        }
+    })
+);
 app.use(express.json());
 
 app.get("/api/v1/health", (_req, res) => {
@@ -99,6 +114,43 @@ app.use((_req, res) => {
         message: "Endpoint tidak ditemukan"
     });
 });
+
+app.use(
+    (
+        err: unknown,
+        _req: express.Request,
+        res: express.Response,
+        _next: express.NextFunction
+    ) => {
+        if (
+            err instanceof SyntaxError &&
+            "status" in err &&
+            (err as { status?: number }).status === 400
+        ) {
+            return res.status(400).json({
+                status: "error",
+                error: {
+                    code: "INVALID_JSON",
+                    message: "Format JSON pada body request tidak valid.",
+                    detail: null
+                }
+            });
+        }
+
+        console.error(
+            "[SERVER] Unhandled error:",
+            err instanceof Error ? err.message : "Unknown error"
+        );
+        return res.status(500).json({
+            status: "error",
+            error: {
+                code: "INTERNAL_ERROR",
+                message: "Terjadi kesalahan internal pada server.",
+                detail: null
+            }
+        });
+    }
+);
 
 app.listen(PORT, () => {
     console.log(`goTani API berjalan di http://localhost:${PORT}`);

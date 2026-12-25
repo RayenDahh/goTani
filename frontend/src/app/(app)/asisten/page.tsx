@@ -401,6 +401,7 @@ function AsistenPageContent() {
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const prefilledPromptRef = useRef<string | null>(null);
   const schedulesRef = useRef<ScheduleItem[]>(schedules);
+  const activeLandIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     schedulesRef.current = schedules;
@@ -411,6 +412,10 @@ function AsistenPageContent() {
     realLands.find((l) => l.id === activeLandId) ?? realLands[0] ?? null;
   const activeLandIdResolved = activeLand?.id ?? null;
   const activeLandName = activeLand?.name;
+
+  useEffect(() => {
+    activeLandIdRef.current = activeLandIdResolved;
+  }, [activeLandIdResolved]);
 
   // Auto-resize textarea agar prompt panjang (termasuk dari hasil Scan) tidak terpotong
   useEffect(() => {
@@ -742,6 +747,8 @@ function AsistenPageContent() {
       ];
     });
 
+    const requestedLandId = activeLand.id;
+    const requestedLandName = activeLand.name;
     const startedAt = Date.now();
     try {
       let signedImageUrl: string | null = null;
@@ -750,11 +757,16 @@ function AsistenPageContent() {
       }
 
       const res = await sendAsistenChat({
-        lahan_id: activeLand.id,
+        lahan_id: requestedLandId,
         percakapan_id: percakapanId,
         pesan: effectiveMessage,
         image_url: signedImageUrl,
       });
+
+      // Cegah race condition jika pengguna sempat berpindah lahan saat request berjalan
+      if (activeLandIdRef.current !== requestedLandId) {
+        return;
+      }
 
       setPercakapanId(res.percakapan_id);
       const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
@@ -762,7 +774,7 @@ function AsistenPageContent() {
 
       const proposedActions = mapApiActionsToUi(
         res.balasan.aksi_disarankan,
-        { id: activeLand.id, name: activeLand.name },
+        { id: requestedLandId, name: requestedLandName },
         id,
         storedDecisions,
         schedulesRef.current
@@ -807,6 +819,9 @@ function AsistenPageContent() {
         )
       );
     } catch (error) {
+      if (activeLandIdRef.current !== requestedLandId) {
+        return;
+      }
       const message =
         error instanceof Error
           ? error.message
@@ -1073,8 +1088,9 @@ function AsistenPageContent() {
               <button
                 key={land.id}
                 type="button"
+                disabled={isBusy}
                 onClick={() => setActiveLandId(land.id)}
-                className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors ${
+                className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors disabled:opacity-50 ${
                   active
                     ? "bg-[#1E6B38] text-white"
                     : "border border-[#E2E8DF] bg-white text-[#546658] hover:border-[#C8E6D0]"

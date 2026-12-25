@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -36,6 +37,7 @@ import {
   type RiwayatDiagnosaItemApi,
   type SumberJadwalApi,
 } from "@/api";
+import { isSupabaseConfigured } from "@/lib/auth";
 import {
   addDaysIso,
   formatShortDayMonthId,
@@ -43,6 +45,8 @@ import {
   getJakartaTodayIso,
 } from "@/lib/date";
 import { GeolocationError, requestBrowserLocation } from "@/lib/geolocation";
+import { clearHitlDecisions } from "@/lib/hitlDecisions";
+import { getSupabaseBrowserClient } from "@/lib/supabase";
 import type { AppLang } from "@/lib/i18n";
 
 export interface LandItem {
@@ -178,14 +182,38 @@ const READ_NOTIFS_STORAGE_KEY = "gotani_read_notifs_v1";
 const GPS_PROMPTED_KEY = "gotani_gps_prompted_v1";
 const DEFAULT_KUNINGAN_ADM4 = "32.08.09.1002";
 
+let clientIdCounter = 0;
+
+function makeClientId(prefix: string): string {
+  clientIdCounter += 1;
+  return `${prefix}-${Date.now()}-${clientIdCounter}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 function parseAreaToM2(area: string): number {
-  const normalized = area.replace(",", ".").toLowerCase();
-  const num = parseFloat(normalized.replace(/[^0-9.]/g, ""));
-  if (!Number.isFinite(num) || num <= 0) return 5000;
-  if (normalized.includes("m2") || normalized.includes("m²")) {
-    return Math.round(num);
+  const lower = area.trim().toLowerCase();
+  const isM2 =
+    /\bm\s*(?:2|²)\b/.test(lower) || lower.includes("meter");
+
+  // Hapus satuan terlebih dahulu agar angka "2" pada "m2" tidak menempel ke nilai luas
+  const stripped = lower
+    .replace(/meter\s*persegi|hektar|\bha\b|\bm\s*(?:2|²)\b|\bmeter\b/g, " ")
+    .replace(/[^0-9.,]/g, "")
+    .trim();
+
+  if (!stripped) return 5000;
+
+  let numericStr = stripped;
+  if (stripped.includes(".") && stripped.includes(",")) {
+    numericStr = stripped.replace(/\./g, "").replace(",", ".");
+  } else if (/^\d{1,3}(?:\.\d{3})+$/.test(stripped)) {
+    numericStr = stripped.replace(/\./g, "");
+  } else {
+    numericStr = stripped.replace(",", ".");
   }
-  return Math.round(num * 10000);
+
+  const num = parseFloat(numericStr);
+  if (!Number.isFinite(num) || num <= 0) return 5000;
+  return isM2 ? Math.round(num) : Math.round(num * 10000);
 }
 
 function mapActivityTypeToApi(activityType: string): string {
@@ -517,6 +545,9 @@ const GoTaniContext = createContext<GoTaniContextValue | null>(null);
 
 export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<GoTaniState>(INITIAL_STATE);
+  const stateRef = useRef<GoTaniState>(state);
+  stateRef.current = state;
+  const currentAuthUserIdRef = useRef<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [apiMode, setApiMode] = useState<"live" | "offline">("offline");
   const [isSyncing, setIsSyncing] = useState(false);
@@ -776,8 +807,21 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
           : [];
       const landsById = new Map(mappedLands.map((l) => [l.id, l]));
 
-      let chosenLandId = "";
-      let chosenAdm4: string | undefined;
+      // Hitung activeLand secara sinkron sebelum setState (menghindari async updater React 19)
+      const currentActiveId = stateRef.current.activeLandId;
+      const resolvedActiveId =
+        mappedLands.length > 0
+          ? mappedLands.some((l) => l.id === currentActiveId)
+            ? currentActiveId
+            : mappedLands[0].id
+          : "";
+      const activeLandObj = mappedLands.find((l) => l.id === resolvedActiveId);
+      const chosenAdm4 = activeLandObj?.kodeAdm4;
+
+      const nextSchedules =
+        jadwalRes.status === "fulfilled"
+          ? jadwalRes.value.map((j) => mapJadwalApiToUi(j, landsById))
+          : [];
 
       setState((prev) => {
         const nextFarmer = { ...prev.farmer };
@@ -796,25 +840,12 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
           nextFarmer.phone = p.nomor_telepon ?? "";
         }
 
-        const resolvedActiveId =
-          mappedLands.length > 0
-            ? mappedLands.some((l) => l.id === prev.activeLandId)
-              ? prev.activeLandId
-              : mappedLands[0].id
-            : "";
-
-        chosenLandId = resolvedActiveId;
-        const activeLandObj = mappedLands.find((l) => l.id === resolvedActiveId);
-        chosenAdm4 = activeLandObj?.kodeAdm4;
-
         if (activeLandObj?.location) {
           nextFarmer.location = activeLandObj.location;
+        } else if (mappedLands.length === 0) {
+          nextFarmer.location = INITIAL_STATE.farmer.location;
+          nextFarmer.scanCount = 0;
         }
-
-        const nextSchedules =
-          jadwalRes.status === "fulfilled"
-            ? jadwalRes.value.map((j) => mapJadwalApiToUi(j, landsById))
-            : [];
 
         return {
           ...prev,
@@ -826,11 +857,12 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
           lands: mappedLands,
           activeLandId: resolvedActiveId,
           schedules: nextSchedules,
+          agentLogs: mappedLands.length === 0 ? [] : prev.agentLogs,
         };
       });
 
-      if (chosenLandId) {
-        await syncLandTelemetry(chosenLandId, chosenAdm4);
+      if (resolvedActiveId) {
+        await syncLandTelemetry(resolvedActiveId, chosenAdm4);
       } else {
         setDiagnosisHistory([]);
         await syncKuninganWeather(DEFAULT_KUNINGAN_ADM4);
@@ -843,10 +875,70 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     }
   }, [syncLandTelemetry, syncKuninganWeather]);
 
+  const resetUserSessionState = useCallback(() => {
+    setState((prev) => ({
+      ...INITIAL_STATE,
+      language: prev.language,
+      preferences: prev.preferences,
+    }));
+    setRuntimeNotifications([]);
+    setDiagnosisHistory([]);
+    setReadNotifIds([]);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(READ_NOTIFS_STORAGE_KEY);
+      } catch {
+        // Abaikan jika storage tidak tersedia
+      }
+    }
+    clearHitlDecisions();
+  }, []);
+
   useEffect(() => {
     if (!hydrated) return;
     void refreshFromApi();
   }, [hydrated, refreshFromApi]);
+
+  // Sinkronkan perubahan sesi akun Supabase (cegah kebocoran state saat logout / ganti akun)
+  useEffect(() => {
+    if (!hydrated || !isSupabaseConfigured()) return;
+
+    const supabase = getSupabaseBrowserClient();
+    let active = true;
+
+    void supabase.auth.getSession().then(({ data }) => {
+      if (active) {
+        currentAuthUserIdRef.current = data.session?.user?.id ?? null;
+      }
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      const nextUid = session?.user?.id ?? null;
+
+      if (event === "SIGNED_OUT" || !nextUid) {
+        currentAuthUserIdRef.current = null;
+        resetUserSessionState();
+        setApiMode("offline");
+        return;
+      }
+
+      if (nextUid !== currentAuthUserIdRef.current) {
+        if (currentAuthUserIdRef.current !== null) {
+          resetUserSessionState();
+        }
+        currentAuthUserIdRef.current = nextUid;
+        void refreshFromApi();
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [hydrated, refreshFromApi, resetUserSessionState]);
 
   // Minta izin lokasi browser sekali per sesi untuk mencocokkan cuaca BMKG Kuningan terdekat
   useEffect(() => {
@@ -1065,7 +1157,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addLand: GoTaniContextValue["addLand"] = (input) => {
-    const tempId = `lahan-${Date.now()}`;
+    const tempId = makeClientId("lahan");
     const { labels } = buildLast7DaysMeta();
     const newLand: LandItem = {
       id: tempId,
@@ -1114,6 +1206,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
         lat: input.lat ?? null,
         lon: input.lon ?? null,
         luas_lahan_m2: parseAreaToM2(input.area),
+        komoditas: (input.commodity || "padi").toLowerCase(),
         varietas_padi: input.variety || input.commodity || "Ciherang",
         tanggal_mulai_tanam: input.startDate || getJakartaTodayIso(),
       })
@@ -1138,14 +1231,21 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   };
 
   const archiveLand: GoTaniContextValue["archiveLand"] = (id) => {
+    const remaining = stateRef.current.lands.filter((l) => l.id !== id);
+    const nextActive =
+      stateRef.current.activeLandId === id
+        ? remaining[0]
+        : remaining.find((l) => l.id === stateRef.current.activeLandId);
+
     setState((prev) => {
-      const remaining = prev.lands.filter((l) => l.id !== id);
+      const nextLands = prev.lands.filter((l) => l.id !== id);
       return {
         ...prev,
-        lands: remaining,
+        lands: nextLands,
+        schedules: prev.schedules.filter((s) => s.lahanId !== id),
         activeLandId:
           prev.activeLandId === id
-            ? (remaining[0]?.id ?? "")
+            ? (nextLands[0]?.id ?? "")
             : prev.activeLandId,
       };
     });
@@ -1153,10 +1253,13 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     if (apiMode === "live" && isUuid(id)) {
       void archiveLahan(id).catch(() => {});
     }
+    if (nextActive && isUuid(nextActive.id) && stateRef.current.activeLandId === id) {
+      void syncLandTelemetry(nextActive.id, nextActive.kodeAdm4);
+    }
   };
 
   const addSchedule: GoTaniContextValue["addSchedule"] = (item) => {
-    const tempId = `sched-${Date.now()}`;
+    const tempId = makeClientId("sched");
     const tanggal = item.tanggal || getJakartaTodayIso();
     const newSched: ScheduleItem = {
       ...item,
@@ -1231,17 +1334,20 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleScheduleStatus = (id: string): AgendaStatus | null => {
-    let nextStatus: AgendaStatus | null = null;
+    const target = stateRef.current.schedules.find((s) => s.id === id);
+    if (!target) return null;
+
+    const nextStatus: AgendaStatus =
+      target.status === "Selesai" ? "Terjadwal" : "Selesai";
+
     setState((prev) => ({
       ...prev,
-      schedules: prev.schedules.map((s) => {
-        if (s.id !== id) return s;
-        nextStatus = s.status === "Selesai" ? "Terjadwal" : "Selesai";
-        return { ...s, status: nextStatus };
-      }),
+      schedules: prev.schedules.map((s) =>
+        s.id === id ? { ...s, status: nextStatus } : s
+      ),
     }));
 
-    if (apiMode === "live" && isUuid(id) && nextStatus) {
+    if (apiMode === "live" && isUuid(id)) {
       void updateJadwal(id, {
         status_selesai: nextStatus === "Selesai",
       }).catch(() => {});
@@ -1276,7 +1382,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     status: AgentLogItem["status"] = "Disetujui"
   ) => {
     const newLog: AgentLogItem = {
-      id: `log-${Date.now()}`,
+      id: makeClientId("log"),
       title,
       time: "Baru saja",
       status,
@@ -1290,7 +1396,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     if (notifTitle) {
       setRuntimeNotifications((prev) => [
         {
-          id: `rt-${Date.now()}`,
+          id: makeClientId("rt"),
           group: "Hari Ini",
           category: "agen",
           title: notifTitle,

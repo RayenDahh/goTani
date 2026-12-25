@@ -246,7 +246,42 @@ const toolsDeclaration = [
 // ==========================================
 // 3. IMPLEMENTASI FUNGSI EKSEKUSI TOOL (DENGAN X-Internal-Key)
 // ==========================================
-async function eksekusiCekCuaca({ kode_adm4, hari = 3 }, authorization) {
+function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`${label} timeout setelah ${ms} ms.`));
+      }, ms);
+    })
+  ]);
+}
+
+function safeParseJsonObject(rawText, label = "LLM") {
+  if (typeof rawText !== "string" || !rawText.trim()) {
+    throw new Error(`${label} mengembalikan respons kosong.`);
+  }
+  const parsed = JSON.parse(rawText);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${label} tidak mengembalikan objek JSON yang valid.`);
+  }
+  return parsed;
+}
+
+async function eksekusiCekCuaca(rawArgs, authorization) {
+  const safeArgs = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+  const kode_adm4 = typeof safeArgs.kode_adm4 === "string" ? safeArgs.kode_adm4.trim() : "";
+  const rawHari = Number(safeArgs.hari ?? 3);
+  const hari = Number.isFinite(rawHari) ? Math.min(3, Math.max(1, Math.round(rawHari))) : 3;
+
+  if (!kode_adm4) {
+    return {
+      tersedia: false,
+      alasan: "kode_adm4 tidak diberikan."
+    };
+  }
+
   try {
     const res = await fetch(
       `${BACKEND_INTERNAL_URL}/internal/v1/cuaca?kode_adm4=${encodeURIComponent(kode_adm4)}&hari=${hari}`,
@@ -254,7 +289,8 @@ async function eksekusiCekCuaca({ kode_adm4, hari = 3 }, authorization) {
         headers: {
           "X-Internal-Key": INTERNAL_API_KEY,
           "Authorization": authorization
-        }
+        },
+        signal: AbortSignal.timeout(10_000)
       }
     );
 
@@ -288,13 +324,17 @@ async function eksekusiCekCuaca({ kode_adm4, hari = 3 }, authorization) {
 }
 
 async function embedQueryText(queryText) {
-  if (!ai || !queryText || !queryText.trim()) return null;
+  if (AI_PROVIDER === "groq" || !ai || !queryText || !queryText.trim()) return null;
   try {
-    const res = await ai.models.embedContent({
-      model: EMBEDDING_MODEL,
-      contents: queryText.trim(),
-      config: { outputDimensionality: 768 }
-    });
+    const res = await withTimeout(
+      ai.models.embedContent({
+        model: EMBEDDING_MODEL,
+        contents: queryText.trim(),
+        config: { outputDimensionality: 768 }
+      }),
+      6_000,
+      "Gemini embedding"
+    );
     const values = res.embeddings?.[0]?.values || res.embedding?.values;
     return Array.isArray(values) && values.length === 768 ? values : null;
   } catch (error) {
@@ -303,7 +343,11 @@ async function embedQueryText(queryText) {
   }
 }
 
-async function eksekusiCariPengetahuan({ query = "", opt_id = "tidak_dikenali", top_k = 3 }) {
+async function eksekusiCariPengetahuan(rawArgs) {
+  const safeArgs = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+  const query = safeArgs.query ?? "";
+  const opt_id = typeof safeArgs.opt_id === "string" ? safeArgs.opt_id : "tidak_dikenali";
+  const top_k = Number(safeArgs.top_k ?? 3);
   const safeQuery = typeof query === "string" ? query.trim() : "";
   const safeTopK = Number.isInteger(top_k) && top_k >= 1 && top_k <= 10 ? top_k : 3;
 
@@ -351,7 +395,16 @@ async function eksekusiCariPengetahuan({ query = "", opt_id = "tidak_dikenali", 
   return { metode: "fallback_lokal", hasil: hasil.slice(0, safeTopK) };
 }
 
-async function eksekusiAmbilRiwayatLahan({ lahan_id, limit = 5 }, authorization) {
+async function eksekusiAmbilRiwayatLahan(rawArgs, authorization) {
+  const safeArgs = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+  const lahan_id = typeof safeArgs.lahan_id === "string" ? safeArgs.lahan_id.trim() : "";
+  const rawLimit = Number(safeArgs.limit ?? 5);
+  const limit = Number.isFinite(rawLimit) ? Math.min(20, Math.max(1, Math.round(rawLimit))) : 5;
+
+  if (!lahan_id) {
+    return { _error: true, alasan: "lahan_id tidak diberikan.", riwayat_diagnosa: [], aktivitas_terakhir: [] };
+  }
+
   try {
     const res = await fetch(
       `${BACKEND_INTERNAL_URL}/internal/v1/lahan/${encodeURIComponent(lahan_id)}/riwayat?limit=${limit}`,
@@ -359,24 +412,40 @@ async function eksekusiAmbilRiwayatLahan({ lahan_id, limit = 5 }, authorization)
         headers: {
           "X-Internal-Key": INTERNAL_API_KEY,
           "Authorization": authorization
-        }
+        },
+        signal: AbortSignal.timeout(10_000)
       }
     );
     if (res.ok) {
       const json = await res.json();
       if (json?.data) return json.data;
     }
+    return {
+      _error: true,
+      alasan: `Backend riwayat mengembalikan HTTP ${res.status}.`,
+      riwayat_diagnosa: [],
+      aktivitas_terakhir: []
+    };
   } catch (_) {
-    // Fallback jika backend internal belum aktif
+    return {
+      _error: true,
+      alasan: "Layanan riwayat lahan tidak dapat dihubungi.",
+      riwayat_diagnosa: [],
+      aktivitas_terakhir: []
+    };
   }
-
-  return {
-    riwayat_diagnosa: [],
-    aktivitas_terakhir: []
-  };
 }
 
-async function eksekusiAmbilJadwalLahan({ lahan_id, limit = 15 }, authorization) {
+async function eksekusiAmbilJadwalLahan(rawArgs, authorization) {
+  const safeArgs = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+  const lahan_id = typeof safeArgs.lahan_id === "string" ? safeArgs.lahan_id.trim() : "";
+  const rawLimit = Number(safeArgs.limit ?? 15);
+  const limit = Number.isFinite(rawLimit) ? Math.min(20, Math.max(1, Math.round(rawLimit))) : 15;
+
+  if (!lahan_id) {
+    return { _error: true, alasan: "lahan_id tidak diberikan.", tanggal_hari_ini: getTodayJakarta(), jadwal: [] };
+  }
+
   try {
     const res = await fetch(
       `${BACKEND_INTERNAL_URL}/internal/v1/lahan/${encodeURIComponent(lahan_id)}/jadwal?limit=${limit}`,
@@ -392,26 +461,35 @@ async function eksekusiAmbilJadwalLahan({ lahan_id, limit = 15 }, authorization)
       const json = await res.json();
       if (json?.data) return json.data;
     }
+    return {
+      _error: true,
+      alasan: `Backend jadwal mengembalikan HTTP ${res.status}.`,
+      tanggal_hari_ini: getTodayJakarta(),
+      jadwal: []
+    };
   } catch (_) {
-    // Fallback jika backend internal tidak merespons
+    return {
+      _error: true,
+      alasan: "Layanan jadwal lahan tidak dapat dihubungi.",
+      tanggal_hari_ini: getTodayJakarta(),
+      jadwal: []
+    };
   }
-
-  return {
-    tanggal_hari_ini: getTodayJakarta(),
-    jadwal: []
-  };
 }
 
-function eksekusiUsulkanJadwal({ judul_tugas, tanggal_disarankan, prioritas }) {
+function eksekusiUsulkanJadwal(rawArgs) {
+  const safeArgs = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
   return {
-    judul_tugas,
-    tanggal_disarankan,
-    prioritas,
+    judul_tugas: safeArgs.judul_tugas ?? "Pemantauan lahan",
+    tanggal_disarankan: safeArgs.tanggal_disarankan ?? getTodayJakarta(),
+    prioritas: safeArgs.prioritas ?? "sedang",
     tersimpan: false
   };
 }
 
-function buildToolTraceEntry(name, args = {}, output = {}, durasiMs = 0, bahasa = "id") {
+function buildToolTraceEntry(name, rawArgs, rawOutput, durasiMs = 0, bahasa = "id") {
+  const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+  const output = rawOutput && typeof rawOutput === "object" ? rawOutput : {};
   const isEn = bahasa === "en";
   const safeDuration = Math.max(0, Math.round(durasiMs));
 
@@ -470,6 +548,16 @@ function buildToolTraceEntry(name, args = {}, output = {}, durasiMs = 0, bahasa 
   }
 
   if (name === "ambil_riwayat_lahan") {
+    if (output?._error) {
+      return {
+        tool: "ambil_riwayat_lahan",
+        label: isEn ? "Fetch Field History" : "Ambil Riwayat Lahan",
+        status: "fallback",
+        durasi_ms: safeDuration,
+        ringkasan: output.alasan || (isEn ? "Field history unavailable" : "Riwayat lahan tidak tersedia"),
+        sumber: "Supabase"
+      };
+    }
     const diagCount = Array.isArray(output?.riwayat_diagnosa) ? output.riwayat_diagnosa.length : 0;
     const actCount = Array.isArray(output?.aktivitas_terakhir) ? output.aktivitas_terakhir.length : 0;
     return {
@@ -485,6 +573,16 @@ function buildToolTraceEntry(name, args = {}, output = {}, durasiMs = 0, bahasa 
   }
 
   if (name === "ambil_jadwal_lahan") {
+    if (output?._error) {
+      return {
+        tool: "ambil_jadwal_lahan",
+        label: isEn ? "Fetch Upcoming Schedules" : "Ambil Jadwal Lahan Aktif",
+        status: "fallback",
+        durasi_ms: safeDuration,
+        ringkasan: output.alasan || (isEn ? "Schedules unavailable" : "Daftar jadwal tidak tersedia"),
+        sumber: "Supabase"
+      };
+    }
     const jadwalCount = Array.isArray(output?.jadwal) ? output.jadwal.length : 0;
     return {
       tool: "ambil_jadwal_lahan",
@@ -519,16 +617,52 @@ function buildToolTraceEntry(name, args = {}, output = {}, durasiMs = 0, bahasa 
   };
 }
 
-// Helper mengambil gambar dari URL ke format inlineData Gemini
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+// Helper mengambil gambar dari URL ke format inlineData Gemini (dengan timeout & batas ukuran)
 async function fetchImageAsPart(imageUrl) {
-  const response = await fetch(imageUrl, {
-    headers: {
-      "User-Agent": "GoTani-AI-Agent/1.2 (https://github.com/RayenDahh/goTani)"
-    }
-  });
-  if (!response.ok) throw new Error(`Gagal mengunduh gambar (${response.status}): ${response.statusText}`);
+  let response;
+  try {
+    response = await fetch(imageUrl, {
+      headers: {
+        "User-Agent": "GoTani-AI-Agent/1.2 (https://github.com/RayenDahh/goTani)"
+      },
+      signal: AbortSignal.timeout(15_000)
+    });
+  } catch (err) {
+    const unreadable = new Error(`Foto tidak dapat diunduh: ${err?.message || "timeout"}`);
+    unreadable.code = "IMAGE_UNREADABLE";
+    throw unreadable;
+  }
+
+  if (!response.ok) {
+    const unreadable = new Error(`Gagal mengunduh gambar (${response.status}): ${response.statusText}`);
+    unreadable.code = "IMAGE_UNREADABLE";
+    throw unreadable;
+  }
+
+  const rawContentType = response.headers.get("content-type") || "image/jpeg";
+  const mimeType = rawContentType.split(";")[0].trim().toLowerCase();
+  if (!mimeType.startsWith("image/")) {
+    const unreadable = new Error(`File bukan gambar yang valid (${mimeType}).`);
+    unreadable.code = "IMAGE_UNREADABLE";
+    throw unreadable;
+  }
+
+  const contentLength = Number(response.headers.get("content-length") || 0);
+  if (contentLength > MAX_IMAGE_BYTES) {
+    const unreadable = new Error("Ukuran foto melebihi batas 10 MB.");
+    unreadable.code = "IMAGE_UNREADABLE";
+    throw unreadable;
+  }
+
   const arrayBuffer = await response.arrayBuffer();
-  const mimeType = response.headers.get("content-type") || "image/jpeg";
+  if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_IMAGE_BYTES) {
+    const unreadable = new Error("Ukuran foto tidak valid atau melebihi 10 MB.");
+    unreadable.code = "IMAGE_UNREADABLE";
+    throw unreadable;
+  }
+
   return {
     inlineData: {
       data: Buffer.from(arrayBuffer).toString("base64"),
@@ -537,7 +671,8 @@ async function fetchImageAsPart(imageUrl) {
   };
 }
 
-async function dispatchAgentTool(name, args, authorization, jejakTool, bahasa) {
+async function dispatchAgentTool(name, rawArgs, authorization, jejakTool, bahasa) {
+  const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
   const t0 = Date.now();
   let output = {};
 
@@ -558,17 +693,22 @@ async function runWithProviderFallback({
   runGroq,
   jejakTool,
   bahasa,
-  groqModelLabel
+  groqModelLabel,
+  preserveLeadingTools = 0
 }) {
   const preferGroqOnly = AI_PROVIDER === "groq" || (!ai && Boolean(GROQ_API_KEY));
   if (preferGroqOnly) {
     return { result: await runGroq(), providerUsed: "groq" };
   }
 
+  const canFallback = AI_PROVIDER !== "gemini" && Boolean(GROQ_API_KEY);
+  const geminiBudgetMs = canFallback ? 26_000 : 52_000;
+
   try {
-    return { result: await runGemini(), providerUsed: "gemini" };
+    const result = await withTimeout(runGemini(), geminiBudgetMs, "Gemini");
+    return { result, providerUsed: "gemini" };
   } catch (geminiError) {
-    if (AI_PROVIDER === "gemini" || !GROQ_API_KEY) {
+    if (!canFallback) {
       throw geminiError;
     }
 
@@ -576,7 +716,7 @@ async function runWithProviderFallback({
       `[AI Agent] Gemini gagal (${geminiError?.message || "Unknown"}), otomatis fallback ke Groq (${groqModelLabel})...`
     );
 
-    jejakTool.length = 0;
+    jejakTool.length = Math.min(preserveLeadingTools, jejakTool.length);
     jejakTool.push({
       tool: "provider_fallback",
       label: bahasa === "en" ? "Auto-Fallback to Groq" : "Auto-Fallback ke Groq",
@@ -652,7 +792,7 @@ app.post("/agent/diagnosa", requireAgentAccess, async (req, res) => {
               bahasa === "en"
                 ? "Drain irrigation channels and re-monitor leaf spots"
                 : "Keringkan saluran irigasi dan pantau ulang bercak daun",
-            tanggal_disarankan: "2026-12-14",
+            tanggal_disarankan: getTodayJakarta(),
             prioritas: "tinggi"
           },
           jejak_tool: [
@@ -700,8 +840,9 @@ Tugasmu mendiagnosa penyakit/hama dari foto tanaman padi petani berdasarkan kont
 - Komoditas: ${konteks_lahan.komoditas || "padi"}
 - Varietas: ${konteks_lahan.varietas || "-"}
 - Fase tanam: ${konteks_lahan.fase_tanam || "vegetatif"}
-- Usia HST: ${konteks_lahan.usia_hst || "-"}
+- Usia HST: ${konteks_lahan.usia_hst ?? "-"}
 - Lokasi: ${konteks_lahan.lokasi_nama || "Kuningan, Kuningan"} (Kode ADM4: ${konteks_lahan.kode_adm4 || "32.08.09.1002"})
+- Tanggal hari ini (WIB): ${getTodayJakarta()}
 - Catatan petani: "${catatan_petani}"
 
 ATURAN WAJIB:
@@ -821,7 +962,7 @@ ATURAN WAJIB:
       }
     });
 
-      return JSON.parse(finalResponse.text);
+      return safeParseJsonObject(finalResponse.text, "Gemini diagnosa");
     };
 
     const runDiagnosaGroq = async () => {
@@ -903,6 +1044,16 @@ Jika cuaca tidak tersedia, set analisis_cuaca menjadi null. Jangan pernah menyeb
     });
   } catch (error) {
     console.error("Error /agent/diagnosa:", error);
+    if (error?.code === "IMAGE_UNREADABLE") {
+      return res.status(422).json({
+        status: "error",
+        error: {
+          code: "IMAGE_UNREADABLE",
+          message: "Foto tidak dapat dibaca. Silakan unggah ulang foto daun yang jelas.",
+          detail: error.message
+        }
+      });
+    }
     return res.status(500).json({
       status: "error",
       error: {
@@ -951,7 +1102,7 @@ app.post("/agent/chat", requireAgentAccess, async (req, res) => {
               {
                 tipe: "buat_jadwal",
                 data: {
-                  tanggal: "2026-12-14",
+                  tanggal: getTodayJakarta(),
                   aktivitas: bahasa === "en" ? "Follow-up Fertilization II (NPK)" : "Pemupukan Susulan II (NPK Phonska)",
                   jenis_aktivitas: "pemupukan",
                   prioritas: "sedang"
@@ -995,7 +1146,7 @@ Instruksi Bahasa: ${instruksiBahasa}
 Konteks lahan petani saat ini:
 - Lahan ID: ${konteks_lahan.lahan_id || "-"}
 - Komoditas: ${konteks_lahan.komoditas || "padi"} (${konteks_lahan.varietas || "-"})
-- Fase: ${konteks_lahan.fase_tanam || "-"} (${konteks_lahan.usia_hst || "-"} HST)
+- Fase: ${konteks_lahan.fase_tanam || "-"} (${konteks_lahan.usia_hst ?? "-"} HST)
 - Lokasi: ${konteks_lahan.lokasi_nama || "Kuningan"} (Kode ADM4: ${konteks_lahan.kode_adm4 || "32.08.09.1002"})
 - Tanggal hari ini: ${getTodayJakarta()}
 
@@ -1099,7 +1250,7 @@ ATURAN WAJIB:
                             jenis_aktivitas: {
                               type: Type.STRING,
                               nullable: true,
-                              enum: ["tanam", "pemupukan", "penyemprotan", "pengairan", "penyiangan", "pengendalian_opt", "pemantauan", "panen", "lainnya"]
+                              enum: ["tanam", "pemupukan", "penyemprotan", "pengairan", "penyiangan", "pemantauan", "panen", "lainnya"]
                             },
                             prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] },
                             alasan: { type: Type.STRING, nullable: true }
@@ -1119,7 +1270,7 @@ ATURAN WAJIB:
         }
       });
 
-      return JSON.parse(finalChat.text);
+      return safeParseJsonObject(finalChat.text, "Gemini chat");
     };
 
     const groqChatModel = chatImageDataUrl ? GROQ_VISION_MODEL : GROQ_MODEL;
@@ -1143,7 +1294,7 @@ ATURAN WAJIB:
         "data": {
           "tanggal": "YYYY-MM-DD",
           "aktivitas": "judul kegiatan",
-          "jenis_aktivitas": "tanam|pemupukan|penyemprotan|pengairan|penyiangan|pengendalian_opt|pemantauan|panen|lainnya",
+          "jenis_aktivitas": "tanam|pemupukan|penyemprotan|pengairan|penyiangan|pemantauan|panen|lainnya",
           "prioritas": "rendah|sedang|tinggi",
           "alasan": "alasan singkat"
         }
@@ -1160,8 +1311,16 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
       runGroq: runChatGroq,
       jejakTool,
       bahasa,
-      groqModelLabel: groqChatModel
+      groqModelLabel: groqChatModel,
+      preserveLeadingTools: chatImageDataUrl ? 1 : 0
     });
+
+    if (chatImageDataUrl && jejakTool[0]?.tool === "deteksi_gambar") {
+      jejakTool[0].sumber =
+        providerUsed === "groq"
+          ? `Groq Vision (${GROQ_VISION_MODEL})`
+          : `Gemini Vision (${MODEL_NAME})`;
+    }
 
     if (jejakTool.length === 0) {
       jejakTool.push({
@@ -1366,7 +1525,7 @@ ATURAN PERENCANAAN:
                         jenis_aktivitas: {
                           type: Type.STRING,
                           nullable: true,
-                          enum: ["tanam", "pemupukan", "penyemprotan", "pengairan", "penyiangan", "pengendalian_opt", "pemantauan", "panen", "lainnya"]
+                          enum: ["tanam", "pemupukan", "penyemprotan", "pengairan", "penyiangan", "pemantauan", "panen", "lainnya"]
                         },
                         prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] },
                         alasan: { type: Type.STRING, nullable: true }
@@ -1383,7 +1542,7 @@ ATURAN PERENCANAAN:
         }
       });
 
-      return JSON.parse(finalPlan.text);
+      return safeParseJsonObject(finalPlan.text, "Gemini optimasi");
     };
 
     const runOptimasiGroq = async () => {
