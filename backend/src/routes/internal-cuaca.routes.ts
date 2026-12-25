@@ -66,7 +66,8 @@ router.get(
                 data: {
                     lokasi: cuaca.lokasi,
                     saat_ini: cuaca.saat_ini,
-                    prakiraan: cuaca.prakiraan
+                    prakiraan: cuaca.prakiraan,
+                    diperbarui_pada: cuaca.diperbarui_pada
                 }
             });
 

@@ -6,14 +6,19 @@ import { Loader2 } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { isSupabaseConfigured } from "@/lib/auth";
 
+const PUBLIC_APP_ROUTES = new Set(["/bantuan"]);
+
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [status, setStatus] = useState<"checking" | "authorized">("checking");
+  const isPublicRoute = PUBLIC_APP_ROUTES.has(pathname);
+  const [status, setStatus] = useState<"checking" | "authorized">(
+    isPublicRoute ? "authorized" : "checking"
+  );
 
   useEffect(() => {
-    // Jika .env.local Supabase belum diatur, izinkan akses mode demo lokal
-    if (!isSupabaseConfigured()) {
+    // Izinkan halaman bantuan publik atau mode demo lokal tanpa Supabase
+    if (isPublicRoute || !isSupabaseConfigured()) {
       setStatus("authorized");
       return;
     }
@@ -55,7 +60,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
       active = false;
       subscription.unsubscribe();
     };
-  }, [router, pathname]);
+  }, [router, pathname, isPublicRoute]);
 
   if (status === "checking") {
     return (

@@ -99,19 +99,21 @@ export interface CreateLahanPayload {
   lat?: number | null;
   lon?: number | null;
   luas_lahan_m2: number;
+  komoditas?: string;
   varietas_padi: string;
   tanggal_mulai_tanam: string;
 }
 
 export interface CreateLahanResponseApi {
   lahan_id: string;
-  estimasi_panen: string;
+  estimasi_panen: string | null;
   jumlah_jadwal_awal: number;
 }
 
 export interface UpdateLahanPayload {
   nama_lahan?: string;
   luas_lahan_m2?: number;
+  komoditas?: string;
   varietas_padi?: string;
   tanggal_mulai_tanam?: string | null;
   kode_adm4?: string | null;

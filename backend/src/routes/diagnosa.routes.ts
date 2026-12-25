@@ -6,7 +6,10 @@ import {
 } from "../middleware/requireAuth.js";
 
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
-import { enforcePesticideGuardrailList } from "../lib/pesticideGuardrail.js";
+import {
+    enforcePesticideGuardrail,
+    enforcePesticideGuardrailList
+} from "../lib/pesticideGuardrail.js";
 import { parseToolTrace } from "../lib/toolTrace.js";
 import { extractOwnedPadiImagePath } from "../lib/ownedPadiImage.js";
 
@@ -417,14 +420,13 @@ router.post(
 
             const bahasa = profile.bahasa === "en" ? "en" : "id";
 
-            // 3. Tentukan usia dan fase tanaman (otomatis hitung dari HST jika fase_tanam di DB kosong).
+            // 3. Tentukan usia dan fase tanaman (selalu hitung dinamis dari HST bila tidak diminta eksplisit).
             const usiaHst = requestedUsia ??
                 calculateUsiaHst(lahan.tanggal_mulai_tanam);
 
-            const rawFaseTanam = requestedFase ?? lahan.fase_tanam;
             const faseTanam =
-                rawFaseTanam !== undefined && rawFaseTanam !== null
-                    ? rawFaseTanam
+                requestedFase !== undefined && requestedFase !== null
+                    ? requestedFase
                     : deriveFaseTanamFromHst(usiaHst);
 
             if (!isOneOf(FASE_TANAM, faseTanam)) {
@@ -621,10 +623,6 @@ router.post(
                 !Number.isFinite(detection.tingkat_keyakinan) ||
                 detection.tingkat_keyakinan < 0 ||
                 detection.tingkat_keyakinan > 1 ||
-                !isOneOf(
-                    STATUS_KEYAKINAN,
-                    detection.status_keyakinan
-                ) ||
                 typeof detection.perlu_foto_ulang !== "boolean" ||
                 typeof detection.rujuk_penyuluh !== "boolean"
             ) {
@@ -636,8 +634,8 @@ router.post(
                 );
             }
 
-            const pesanFoto = detection.pesan_foto_ulang;
-            const alasanRujukan = detection.alasan_rujukan;
+            const pesanFoto = detection.pesan_foto_ulang ?? null;
+            const alasanRujukan = detection.alasan_rujukan ?? null;
 
             if (
                 (pesanFoto !== null && typeof pesanFoto !== "string") ||
@@ -652,7 +650,9 @@ router.post(
                 );
             }
 
-            const confidence = detection.tingkat_keyakinan;
+            // Bulatkan ke 3 desimal agar selaras dengan NUMERIC(4,3) CHECK constraint Postgres
+            const confidence =
+                Math.round(detection.tingkat_keyakinan * 1000) / 1000;
             const statusKeyakinan = getStatusKeyakinan(confidence);
             const confidenceRendah = statusKeyakinan === "rendah";
 
@@ -682,13 +682,16 @@ router.post(
                 : alasanRujukan;
 
             const rawRecommendations = agentData.rekomendasi_pht;
+            const normalizedRecs = Array.isArray(rawRecommendations)
+                ? rawRecommendations
+                    .filter(
+                        (item): item is string =>
+                            typeof item === "string" && item.trim().length > 0
+                    )
+                    .map(item => item.trim())
+                : [];
 
-            if (
-                !Array.isArray(rawRecommendations) ||
-                !rawRecommendations.every(
-                    item => typeof item === "string" && item.trim().length > 0
-                )
-            ) {
+            if (!confidenceRendah && !Array.isArray(rawRecommendations)) {
                 return sendError(
                     res,
                     503,
@@ -697,47 +700,100 @@ router.post(
                 );
             }
 
-            const rawPhtList = confidenceRendah
-                ? []
-                : rawRecommendations.map(item => item.trim());
+            const rawPhtList = confidenceRendah ? [] : normalizedRecs;
             const phtGuardrail = enforcePesticideGuardrailList(
                 rawPhtList,
                 bahasa
             );
             const rekomendasiPht = phtGuardrail.sanitizedItems;
-            const rujukPenyuluhFinal =
-                rujukPenyuluh || phtGuardrail.triggered;
-            const alasanRujukanSafe = phtGuardrail.triggered && !alasanRujukanFinal
-                ? "Rekomendasi melibatkan pengendalian kimiawi; konsultasikan takaran aman dengan PPL setempat."
-                : alasanRujukanFinal;
 
-            const analisisCuaca = agentData.analisis_cuaca;
+            // Validasi analisis_cuaca secara fleksibel; degradasi ke null jika parsial/invalid
+            const rawAnalisisCuaca = agentData.analisis_cuaca ?? null;
+            let analisisCuaca: Record<string, unknown> | null = null;
+            if (isRecord(rawAnalisisCuaca)) {
+                const hasCoreFields =
+                    typeof rawAnalisisCuaca.lokasi === "string" &&
+                    typeof rawAnalisisCuaca.kondisi === "string" &&
+                    typeof rawAnalisisCuaca.suhu_celcius === "number" &&
+                    Number.isFinite(rawAnalisisCuaca.suhu_celcius) &&
+                    typeof rawAnalisisCuaca.kelembapan_persen === "number" &&
+                    Number.isFinite(rawAnalisisCuaca.kelembapan_persen);
+                if (hasCoreFields) {
+                    const rawCurah = rawAnalisisCuaca.curah_hujan_mm;
+                    analisisCuaca = {
+                        lokasi: rawAnalisisCuaca.lokasi,
+                        kondisi: rawAnalisisCuaca.kondisi,
+                        suhu_celcius: rawAnalisisCuaca.suhu_celcius,
+                        kelembapan_persen: rawAnalisisCuaca.kelembapan_persen,
+                        curah_hujan_mm:
+                            typeof rawCurah === "number" && Number.isFinite(rawCurah)
+                                ? rawCurah
+                                : null,
+                        sumber:
+                            typeof rawAnalisisCuaca.sumber === "string" &&
+                            rawAnalisisCuaca.sumber.trim()
+                                ? rawAnalisisCuaca.sumber
+                                : "BMKG",
+                        diperbarui_pada:
+                            typeof rawAnalisisCuaca.diperbarui_pada === "string" &&
+                            rawAnalisisCuaca.diperbarui_pada.trim()
+                                ? rawAnalisisCuaca.diperbarui_pada
+                                : new Date().toISOString(),
+                        dampak_ke_tanaman:
+                            typeof rawAnalisisCuaca.dampak_ke_tanaman === "string"
+                                ? rawAnalisisCuaca.dampak_ke_tanaman
+                                : ""
+                    };
+                }
+            }
+
+            // Degradasi saran_jadwal_baru ke null jika tidak valid, tanggal lampau, atau keyakinan rendah
+            const rawSaranJadwal = confidenceRendah
+                ? null
+                : (agentData.saran_jadwal_baru ?? null);
+            let saranJadwal: {
+                judul_tugas: string;
+                tanggal_disarankan: string;
+                prioritas: (typeof PRIORITAS)[number];
+            } | null = null;
+            let scheduleGuardrailTriggered = false;
 
             if (
-                analisisCuaca !== null &&
-                !isRecord(analisisCuaca)
+                rawSaranJadwal !== null &&
+                isValidScheduleSuggestion(rawSaranJadwal) &&
+                isRecord(rawSaranJadwal)
             ) {
-                return sendError(
-                    res,
-                    503,
-                    "AI_UNAVAILABLE",
-                    "Analisis cuaca dari AI tidak valid."
+                const todayWib = getTodayJakarta();
+                const suggestedDate = rawSaranJadwal.tanggal_disarankan as string;
+                const safeDate = suggestedDate >= todayWib ? suggestedDate : todayWib;
+                const titleGuardrail = enforcePesticideGuardrail(
+                    (rawSaranJadwal.judul_tugas as string).trim(),
+                    bahasa,
+                    { includeFooter: false }
                 );
+                if (titleGuardrail.triggered) {
+                    scheduleGuardrailTriggered = true;
+                }
+                saranJadwal = {
+                    judul_tugas: titleGuardrail.sanitizedText.slice(0, 160),
+                    tanggal_disarankan: safeDate,
+                    prioritas: rawSaranJadwal.prioritas as (typeof PRIORITAS)[number]
+                };
             }
 
-            const saranJadwal = agentData.saran_jadwal_baru ?? null;
-
-            if (!isValidScheduleSuggestion(saranJadwal)) {
-                return sendError(
-                    res,
-                    503,
-                    "AI_UNAVAILABLE",
-                    "Saran jadwal dari AI tidak valid."
-                );
-            }
+            const anyGuardrailTriggered =
+                phtGuardrail.triggered || scheduleGuardrailTriggered;
+            const rujukPenyuluhFinal =
+                rujukPenyuluh || anyGuardrailTriggered;
+            const alasanRujukanSafe =
+                anyGuardrailTriggered && !alasanRujukanFinal
+                    ? bahasa === "en"
+                        ? "Recommendation involves chemical control; consult your local agricultural extension officer (PPL) for safe dosage."
+                        : "Rekomendasi melibatkan pengendalian kimiawi; konsultasikan takaran aman dengan PPL setempat."
+                    : alasanRujukanFinal;
 
             const jejakTool = parseToolTrace(agentData.jejak_tool);
-            if (phtGuardrail.triggered) {
+            if (anyGuardrailTriggered) {
                 jejakTool.push({
                     tool: "guardrail_pestisida",
                     label: "Guardrail Anti-Dosis Pestisida",

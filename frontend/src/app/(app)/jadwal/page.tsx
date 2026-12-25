@@ -150,6 +150,7 @@ export default function JadwalPage() {
 
   const autoRanLandsRef = useRef<Set<string>>(new Set());
   const schedulesRef = useRef<ScheduleItem[]>(schedules);
+  const activeLandIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     schedulesRef.current = schedules;
@@ -158,6 +159,10 @@ export default function JadwalPage() {
   const selectedDayNum = selectedDate.slice(8, 10);
   const activeLand = lands.find((l) => l.id === activeLandId) ?? lands[0];
   const activeLandIdResolved = activeLand?.id ?? null;
+
+  useEffect(() => {
+    activeLandIdRef.current = activeLandIdResolved;
+  }, [activeLandIdResolved]);
 
   const isProactiveEnabled = proactiveMode && preferences.autoWeather;
 
@@ -215,14 +220,19 @@ export default function JadwalPage() {
         return;
       }
 
+      const requestedLandId = activeLandIdResolved;
       setIsOptimizing(true);
       setAutoTriggered(isAuto);
       setEditingDateIdx({});
       try {
-        const result = await optimizeJadwalWithAi(activeLandIdResolved);
+        const result = await optimizeJadwalWithAi(requestedLandId);
+        // Cegah race condition jika pengguna sempat berpindah lahan saat optimasi berjalan
+        if (activeLandIdRef.current !== requestedLandId) {
+          return;
+        }
         const resolved = resolveInitialActionStatuses(
           result.aksi_disarankan,
-          activeLandIdResolved,
+          requestedLandId,
           schedulesRef.current
         );
         setOptimization(result);
@@ -401,6 +411,7 @@ export default function JadwalPage() {
               <button
                 key={land.id}
                 type="button"
+                disabled={isOptimizing}
                 onClick={() => {
                   setActiveLandId(land.id);
                   setOptimization(null);
@@ -409,7 +420,7 @@ export default function JadwalPage() {
                   setEditingDateIdx({});
                   setAutoTriggered(false);
                 }}
-                className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors ${
+                className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors disabled:opacity-50 ${
                   active
                     ? "bg-[#1E6B38] text-white"
                     : "border border-[#E2E8DF] bg-white text-[#546658] hover:border-[#C8E6D0]"

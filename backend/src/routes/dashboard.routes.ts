@@ -290,15 +290,35 @@ router.get(
                 (luasMeter / 10000) * 10000
             ) / 10000;
 
-            // 5. Ambil fase dan label sesuai enum database.
-            const faseSaatIni =
-                typeof lahan.fase_tanam === "string"
-                    ? lahan.fase_tanam
-                    : null;
+            // 5. Hitung usia HST, fase dinamis, dan estimasi panen.
+            const usiaHst = calculateUsiaHst(lahan.tanggal_mulai_tanam);
+            const derivedFase =
+                usiaHst === null || usiaHst <= 14
+                    ? "persemaian"
+                    : usiaHst <= 45
+                        ? "vegetatif"
+                        : usiaHst <= 55
+                            ? "primordia"
+                            : usiaHst <= 70
+                                ? "bunting"
+                                : usiaHst <= 80
+                                    ? "berbunga"
+                                    : usiaHst <= 95
+                                        ? "pengisian_bulir"
+                                        : usiaHst <= 110
+                                            ? "pemasakan"
+                                            : "panen";
+            const faseSaatIni = derivedFase;
+            const faseLabel = FASE_LABELS[faseSaatIni] ?? null;
 
-            const faseLabel = faseSaatIni
-                ? FASE_LABELS[faseSaatIni] ?? null
-                : null;
+            const estimasiPanenFallback = (() => {
+                if (lahan.estimasi_panen) return lahan.estimasi_panen;
+                const startMs = Date.parse(`${lahan.tanggal_mulai_tanam}T00:00:00.000Z`);
+                if (!Number.isFinite(startMs)) return null;
+                const k = (lahan.komoditas || "padi").toLowerCase();
+                const days = k.includes("bawang") ? 70 : k.includes("cabai") ? 90 : k.includes("ubi") ? 105 : 115;
+                return new Date(startMs + days * 86_400_000).toISOString().slice(0, 10);
+            })();
 
             // 6. Susun informasi lahan.
             const infoLahan = {
@@ -308,12 +328,10 @@ router.get(
                 varietas: lahan.varietas_padi,
                 luas_hektar: luasHektar,
                 tanggal_tanam: lahan.tanggal_mulai_tanam,
-                usia_hst: calculateUsiaHst(
-                    lahan.tanggal_mulai_tanam
-                ),
+                usia_hst: usiaHst,
                 fase_saat_ini: faseSaatIni,
                 fase_label: faseLabel,
-                estimasi_panen: lahan.estimasi_panen
+                estimasi_panen: estimasiPanenFallback
             };
 
             // 7. Prakiraan mendatang hanya menampilkan

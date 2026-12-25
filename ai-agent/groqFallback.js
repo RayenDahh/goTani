@@ -6,7 +6,7 @@ export const GROQ_TOOLS = [
     function: {
       name: "cek_cuaca",
       description:
-        "Mengambil cuaca saat ini dan prakiraan beberapa hari untuk lokasi lahan.",
+        "Mengambil cuaca saat ini dan prakiraan 1 sampai 3 hari untuk lokasi lahan.",
       parameters: {
         type: "object",
         properties: {
@@ -17,7 +17,7 @@ export const GROQ_TOOLS = [
           },
           hari: {
             type: "integer",
-            description: "Jumlah hari prakiraan (default 3)",
+            description: "Jumlah hari prakiraan, wajib antara 1 sampai 3 (default 3)",
           },
         },
         required: ["kode_adm4"],
@@ -64,7 +64,7 @@ export const GROQ_TOOLS = [
         type: "object",
         properties: {
           lahan_id: { type: "string" },
-          limit: { type: "integer" },
+          limit: { type: "integer", description: "Jumlah riwayat (1 sampai 20, default 5)" },
         },
         required: ["lahan_id"],
       },
@@ -82,7 +82,7 @@ export const GROQ_TOOLS = [
           lahan_id: { type: "string", description: "UUID lahan petani" },
           limit: {
             type: "integer",
-            description: "Maksimal jumlah jadwal (default 15)",
+            description: "Maksimal jumlah jadwal (1 sampai 20, default 15)",
           },
         },
         required: ["lahan_id"],
@@ -116,25 +116,34 @@ export const GROQ_TOOLS = [
 ];
 
 function extractJsonObject(rawText) {
-  if (typeof rawText !== "string") {
+  if (typeof rawText !== "string" || !rawText.trim()) {
     throw new Error("Groq mengembalikan konten kosong.");
   }
   const trimmed = rawText.trim();
   const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fencedMatch ? fencedMatch[1].trim() : trimmed;
+
+  let parsed;
   try {
-    return JSON.parse(candidate);
+    parsed = JSON.parse(candidate);
   } catch {
     const start = candidate.indexOf("{");
     const end = candidate.lastIndexOf("}");
     if (start >= 0 && end > start) {
-      return JSON.parse(candidate.slice(start, end + 1));
+      parsed = JSON.parse(candidate.slice(start, end + 1));
+    } else {
+      throw new Error("Respons JSON Groq tidak valid.");
     }
-    throw new Error("Respons JSON Groq tidak valid.");
   }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Respons JSON Groq bukan objek yang valid.");
+  }
+
+  return parsed;
 }
 
-async function callGroqApi({ apiKey, body, timeoutMs = 45_000 }) {
+async function callGroqApi({ apiKey, body, timeoutMs = 20_000 }) {
   const res = await fetch(GROQ_API_URL, {
     method: "POST",
     headers: {
@@ -147,9 +156,12 @@ async function callGroqApi({ apiKey, body, timeoutMs = 45_000 }) {
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    throw new Error(
+    const err = new Error(
       `Groq HTTP ${res.status}: ${errText.slice(0, 260) || res.statusText}`
     );
+    err.httpStatus = res.status;
+    err.rawBody = errText;
+    throw err;
   }
 
   return res.json();
@@ -182,18 +194,34 @@ export async function runGroqAgentLoop({
     },
   ];
 
-  // Fase 1: Multi-step Tool Calling Loop
+  // Fase 1: Multi-step Tool Calling Loop (tahan terhadap error sintaks tool_use_failed)
   for (let i = 0; i < maxIterations; i += 1) {
-    const data = await callGroqApi({
-      apiKey,
-      body: {
-        model,
-        messages,
-        tools: GROQ_TOOLS,
-        tool_choice: "auto",
-        temperature: 0.2,
-      },
-    });
+    let data;
+    try {
+      data = await callGroqApi({
+        apiKey,
+        body: {
+          model,
+          messages,
+          tools: GROQ_TOOLS,
+          tool_choice: "auto",
+          temperature: 0.2,
+        },
+        timeoutMs: 20_000,
+      });
+    } catch (toolError) {
+      const bodyStr = String(toolError?.rawBody || toolError?.message || "");
+      if (
+        toolError?.httpStatus === 400 &&
+        bodyStr.includes("tool_use_failed")
+      ) {
+        console.warn(
+          "[Groq] tool_use_failed pada iterasi tool calling — lanjut langsung ke sintesis JSON."
+        );
+        break;
+      }
+      throw toolError;
+    }
 
     const assistantMsg = data?.choices?.[0]?.message;
     if (!assistantMsg) break;
@@ -222,9 +250,12 @@ export async function runGroqAgentLoop({
       const name = tc?.function?.name;
       let parsedArgs = {};
       try {
-        parsedArgs = tc?.function?.arguments
+        const rawParsed = tc?.function?.arguments
           ? JSON.parse(tc.function.arguments)
           : {};
+        if (rawParsed && typeof rawParsed === "object" && !Array.isArray(rawParsed)) {
+          parsedArgs = rawParsed;
+        }
       } catch {
         parsedArgs = {};
       }
@@ -252,6 +283,7 @@ export async function runGroqAgentLoop({
       response_format: { type: "json_object" },
       temperature: 0.2,
     },
+    timeoutMs: 20_000,
   });
 
   const rawContent = finalData?.choices?.[0]?.message?.content;

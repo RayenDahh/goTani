@@ -71,3 +71,12 @@ export function saveHitlDecision(
   }
   return trimmed;
 }
+
+export function clearHitlDecisions(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(HITL_STORAGE_KEY);
+  } catch {
+    // Abaikan jika storage tidak tersedia
+  }
+}
