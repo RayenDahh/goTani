@@ -10,6 +10,8 @@ import {
   Camera,
   CameraOff,
   Check,
+  ChevronDown,
+  ChevronUp,
   CloudSun,
   ImagePlus,
   Loader2,
@@ -80,6 +82,7 @@ export default function ScanPage() {
   const [savedToSchedule, setSavedToSchedule] = useState(false);
   const [apiResult, setApiResult] = useState<DiagnosaResponseApi | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [traceExpanded, setTraceExpanded] = useState(true);
 
   useEffect(() => {
     if (realLands.length === 0) {
@@ -838,75 +841,88 @@ export default function ScanPage() {
                 </div>
               )}
 
-              {/* Agent Execution Trace (Tool Calling Observability) */}
+              {/* Agent Execution Trace (Tool Calling Observability - Collapsible) */}
               {apiResult.jejak_tool && apiResult.jejak_tool.length > 0 && (
                 <div className="space-y-2 rounded-[16px] border border-[#C8E6D0] bg-[#F6F8F4]/90 p-3.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTraceExpanded((prev) => !prev)}
+                    className="flex w-full items-center justify-between gap-2 text-left"
+                  >
                     <p className="flex items-center gap-1.5 text-[11px] font-bold text-[#143D22] uppercase">
                       <Sparkles className="size-3.5 text-[#1E6B38]" />
                       <span>
                         Jejak Eksekusi Agen AI ({apiResult.jejak_tool.length} Tool)
                       </span>
                     </p>
-                    <span className="font-mono text-[10px] font-semibold text-[#1E6B38]">
-                      Total{" "}
-                      {apiResult.jejak_tool.reduce(
-                        (sum, item) => sum + item.durasi_ms,
-                        0
-                      )}{" "}
-                      ms
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#1E6B38]">
+                      <span>
+                        Total{" "}
+                        {apiResult.jejak_tool.reduce(
+                          (sum, item) => sum + item.durasi_ms,
+                          0
+                        )}{" "}
+                        ms
+                      </span>
+                      {traceExpanded ? (
+                        <ChevronUp className="size-3.5" />
+                      ) : (
+                        <ChevronDown className="size-3.5" />
+                      )}
                     </span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {apiResult.jejak_tool.map((trace, idx) => {
-                      const isFallback =
-                        trace.status === "fallback" || trace.status === "error";
-                      return (
-                        <div
-                          key={`${trace.tool}-${idx}`}
-                          className="flex items-start gap-2 rounded-[11px] border border-[#E2E8DF] bg-white px-2.5 py-2"
-                        >
-                          <span
-                            className={`mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full ${
-                              isFallback
-                                ? "bg-[#D97706] text-white"
-                                : "bg-[#1E6B38] text-white"
-                            }`}
+                  </button>
+                  {traceExpanded && (
+                    <div className="space-y-1.5">
+                      {apiResult.jejak_tool.map((trace, idx) => {
+                        const isFallback =
+                          trace.status === "fallback" || trace.status === "error";
+                        return (
+                          <div
+                            key={`${trace.tool}-${idx}`}
+                            className="flex items-start gap-2 rounded-[11px] border border-[#E2E8DF] bg-white px-2.5 py-2"
                           >
-                            {isFallback ? (
-                              <AlertTriangle className="size-2.5" />
-                            ) : (
-                              <Check className="size-2.5" strokeWidth={3} />
-                            )}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center justify-between gap-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-[11.5px] font-semibold text-[#162619]">
-                                  {trace.label}
-                                </span>
-                                <span className="inline-flex items-center gap-0.5 rounded bg-[#F6F8F4] px-1.5 py-0.5 font-mono text-[9.5px] text-[#1E6B38] ring-1 ring-[#C8E6D0]">
-                                  <Wrench className="size-2.5" />
-                                  {trace.tool}
+                            <span
+                              className={`mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full ${
+                                isFallback
+                                  ? "bg-[#D97706] text-white"
+                                  : "bg-[#1E6B38] text-white"
+                              }`}
+                            >
+                              {isFallback ? (
+                                <AlertTriangle className="size-2.5" />
+                              ) : (
+                                <Check className="size-2.5" strokeWidth={3} />
+                              )}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11.5px] font-semibold text-[#162619]">
+                                    {trace.label}
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-[#F6F8F4] px-1.5 py-0.5 font-mono text-[9.5px] text-[#1E6B38] ring-1 ring-[#C8E6D0]">
+                                    <Wrench className="size-2.5" />
+                                    {trace.tool}
+                                  </span>
+                                </div>
+                                <span className="font-mono text-[10px] text-[#546658]">
+                                  {trace.durasi_ms} ms
                                 </span>
                               </div>
-                              <span className="font-mono text-[10px] text-[#546658]">
-                                {trace.durasi_ms} ms
-                              </span>
-                            </div>
-                            <p className="mt-0.5 text-[11px] leading-4 text-[#546658]">
-                              {trace.ringkasan}
-                            </p>
-                            {trace.sumber && (
-                              <p className="text-[10px] font-medium text-[#1E6B38]">
-                                Sumber: {trace.sumber}
+                              <p className="mt-0.5 text-[11px] leading-4 text-[#546658]">
+                                {trace.ringkasan}
                               </p>
-                            )}
+                              {trace.sumber && (
+                                <p className="text-[10px] font-medium text-[#1E6B38]">
+                                  Sumber: {trace.sumber}
+                                </p>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 

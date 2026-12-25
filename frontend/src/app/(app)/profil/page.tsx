@@ -184,7 +184,13 @@ export default function ProfilPage() {
                       </p>
                       <p className="text-[11px] text-[#546658]">{log.time}</p>
                     </div>
-                    <span className="shrink-0 rounded-full bg-[#E6F4EA] px-2 py-1 text-[10px] font-semibold text-[#1E6B38]">
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${
+                        log.status === "Ditolak"
+                          ? "bg-[#FEF2F2] text-[#DC2626]"
+                          : "bg-[#E6F4EA] text-[#1E6B38]"
+                      }`}
+                    >
                       {log.status}
                     </span>
                   </div>

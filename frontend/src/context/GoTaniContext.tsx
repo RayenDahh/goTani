@@ -114,7 +114,7 @@ export interface AgentLogItem {
   id: string;
   title: string;
   time: string;
-  status: "Selesai" | "Disetujui";
+  status: "Selesai" | "Disetujui" | "Ditolak";
 }
 
 export interface FarmerProfile {
@@ -507,7 +507,8 @@ interface GoTaniContextValue extends GoTaniState {
   recordAiAction: (
     title: string,
     notifTitle?: string,
-    notifDesc?: string
+    notifDesc?: string,
+    status?: AgentLogItem["status"]
   ) => void;
   incrementScanCount: () => void;
 }
@@ -869,13 +870,16 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     const activeLand =
       state.lands.find((l) => l.id === state.activeLandId) ?? state.lands[0];
 
-    // 1. Peringatan cuaca live BMKG (hujan / kelembapan tinggi)
+    // 1. Peringatan cuaca live BMKG (hujan / kelembapan tinggi) mengikuti preferensi otonomi
     if (dashboardWeather) {
       const condLower = dashboardWeather.kondisi.toLowerCase();
       const forecastRain = dashboardForecast.find((f) =>
         f.kondisi.toLowerCase().includes("hujan")
       );
-      if (condLower.includes("hujan") || condLower.includes("petir")) {
+      if (
+        state.preferences.rainAlert &&
+        (condLower.includes("hujan") || condLower.includes("petir"))
+      ) {
         const id = `weather-now-${todayIso}-${dashboardWeather.kondisi}`;
         items.push({
           id,
@@ -893,7 +897,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
           iconColor: "text-[#D97706]",
           iconType: "rain",
         });
-      } else if (forecastRain) {
+      } else if (state.preferences.rainAlert && forecastRain) {
         const id = `weather-fc-${forecastRain.tanggal}`;
         items.push({
           id,
@@ -909,7 +913,10 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
           iconColor: "text-[#D97706]",
           iconType: "rain",
         });
-      } else if (dashboardWeather.kelembapan_persen >= 85) {
+      } else if (
+        state.preferences.earlyPestAlert &&
+        dashboardWeather.kelembapan_persen >= 85
+      ) {
         const id = `weather-hum-${todayIso}`;
         items.push({
           id,
@@ -930,25 +937,27 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // 2. Notifikasi dari hasil diagnosa penyakit/hama asli di Supabase
-    for (const diag of diagnosisHistory.slice(0, 3)) {
-      if (diag.opt_id === "sehat") continue;
-      const diagDate = diag.tanggal.slice(0, 10);
-      const id = `diag-${diag.diagnosa_id}`;
-      items.push({
-        id,
-        group: diagDate === todayIso ? "Hari Ini" : "Kemarin",
-        category: "peringatan",
-        title: `Terdeteksi ${diag.nama_opt}${activeLand ? ` — ${activeLand.name}` : ""}`,
-        desc: `Hasil scan AI (${Math.round(diag.tingkat_keyakinan * 100)}% keyakinan, status: ${diag.status_penanganan.replace(/_/g, " ")}).`,
-        time: formatShortDayMonthId(diagDate),
-        unread: !readSet.has(id),
-        ctaLabel: "Lihat Analisis",
-        ctaHref: "/analisis",
-        iconBg: "bg-[#FEE2E2]",
-        iconColor: "text-[#DC2626]",
-        iconType: "alert",
-      });
+    // 2. Notifikasi dari hasil diagnosa penyakit/hama asli di Supabase (aktif jika earlyPestAlert menyala)
+    if (state.preferences.earlyPestAlert) {
+      for (const diag of diagnosisHistory.slice(0, 3)) {
+        if (diag.opt_id === "sehat") continue;
+        const diagDate = diag.tanggal.slice(0, 10);
+        const id = `diag-${diag.diagnosa_id}`;
+        items.push({
+          id,
+          group: diagDate === todayIso ? "Hari Ini" : "Kemarin",
+          category: "peringatan",
+          title: `Terdeteksi ${diag.nama_opt}${activeLand ? ` — ${activeLand.name}` : ""}`,
+          desc: `Hasil scan AI (${Math.round(diag.tingkat_keyakinan * 100)}% keyakinan, status: ${diag.status_penanganan.replace(/_/g, " ")}).`,
+          time: formatShortDayMonthId(diagDate),
+          unread: !readSet.has(id),
+          ctaLabel: "Lihat Analisis",
+          ctaHref: "/analisis",
+          iconBg: "bg-[#FEE2E2]",
+          iconColor: "text-[#DC2626]",
+          iconType: "alert",
+        });
+      }
     }
 
     // 3. Pengingat jadwal perawatan aktif hari ini / mendatang
@@ -991,6 +1000,8 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     state.schedules,
     state.lands,
     state.activeLandId,
+    state.preferences.rainAlert,
+    state.preferences.earlyPestAlert,
     runtimeNotifications,
   ]);
 
@@ -1261,13 +1272,14 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   const recordAiAction = (
     title: string,
     notifTitle?: string,
-    notifDesc?: string
+    notifDesc?: string,
+    status: AgentLogItem["status"] = "Disetujui"
   ) => {
     const newLog: AgentLogItem = {
       id: `log-${Date.now()}`,
       title,
       time: "Baru saja",
-      status: "Disetujui",
+      status,
     };
 
     setState((prev) => ({

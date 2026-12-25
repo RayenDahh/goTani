@@ -1,16 +1,20 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
   Check,
+  ChevronDown,
+  ChevronUp,
   Loader2,
+  Pencil,
   Sparkles,
   Trash2,
   Wrench,
+  X,
 } from "lucide-react";
 import {
   isUuid,
@@ -19,25 +23,103 @@ import {
   type OptimasiJadwalResponseApi,
 } from "@/api";
 import { useToast } from "@/components/ToastProvider";
-import { AgendaStatus, useGoTani } from "@/context/GoTaniContext";
+import {
+  type AgendaStatus,
+  type ScheduleItem,
+  useGoTani,
+} from "@/context/GoTaniContext";
 import {
   buildDaysStrip,
   formatMonthYearId,
   formatShortDayMonthId,
   getJakartaTodayIso,
 } from "@/lib/date";
+import {
+  buildHitlKey,
+  loadHitlDecisions,
+  saveHitlDecision,
+  type HitlDecisionStatus,
+} from "@/lib/hitlDecisions";
 import { getUiText } from "@/lib/i18n";
+
+function getActionDefaultDate(action: AksiDisarankanApi): string {
+  return action.tipe === "ubah_jadwal"
+    ? action.data.tanggal_baru
+    : action.data.tanggal;
+}
+
+function getActionHitlKey(
+  action: AksiDisarankanApi,
+  lahanId: string | undefined
+): string {
+  return buildHitlKey({
+    lahanId,
+    tipe: action.tipe,
+    jadwalId: action.tipe === "ubah_jadwal" ? action.data.jadwal_id : undefined,
+    tanggal: getActionDefaultDate(action),
+    aktivitas: action.data.aktivitas,
+  });
+}
+
+function resolveInitialActionStatuses(
+  actions: AksiDisarankanApi[],
+  lahanId: string | undefined,
+  existingSchedules: ScheduleItem[]
+): {
+  statuses: Record<number, HitlDecisionStatus>;
+  dates: Record<number, string>;
+} {
+  const stored = loadHitlDecisions();
+  const statuses: Record<number, HitlDecisionStatus> = {};
+  const dates: Record<number, string> = {};
+
+  actions.forEach((action, idx) => {
+    const defaultDate = getActionDefaultDate(action);
+    const key = getActionHitlKey(action, lahanId);
+    const saved = stored[key];
+
+    if (saved) {
+      statuses[idx] = saved.status;
+      dates[idx] = saved.appliedDate || defaultDate;
+      return;
+    }
+
+    const normTitle = action.data.aktivitas.trim().toLowerCase();
+    const alreadyInSchedules =
+      action.tipe === "ubah_jadwal"
+        ? existingSchedules.some(
+            (s) =>
+              s.id === action.data.jadwal_id &&
+              s.tanggal === action.data.tanggal_baru
+          )
+        : existingSchedules.some(
+            (s) =>
+              (!lahanId || s.lahanId === lahanId) &&
+              s.tanggal === action.data.tanggal &&
+              s.title.trim().toLowerCase() === normTitle
+          );
+
+    statuses[idx] = alreadyInSchedules ? "approved" : "pending";
+    dates[idx] = defaultDate;
+  });
+
+  return { statuses, dates };
+}
 
 export default function JadwalPage() {
   const { showToast } = useToast();
   const {
     language,
+    apiMode,
     lands,
     activeLandId,
     schedules,
+    proactiveMode,
+    preferences,
     dashboardWeather,
     dashboardForecast,
     setActiveLandId,
+    updatePreferences,
     addSchedule,
     rescheduleSchedule,
     toggleScheduleStatus,
@@ -54,12 +136,42 @@ export default function JadwalPage() {
   >("semua");
 
   const [isOptimizing, setIsOptimizing] = useState(false);
+  const [autoTriggered, setAutoTriggered] = useState(false);
   const [optimization, setOptimization] =
     useState<OptimasiJadwalResponseApi | null>(null);
-  const [approvedIndices, setApprovedIndices] = useState<number[]>([]);
+  const [actionStatuses, setActionStatuses] = useState<
+    Record<number, HitlDecisionStatus>
+  >({});
+  const [editedDates, setEditedDates] = useState<Record<number, string>>({});
+  const [editingDateIdx, setEditingDateIdx] = useState<Record<number, boolean>>(
+    {}
+  );
+  const [traceExpanded, setTraceExpanded] = useState(true);
+
+  const autoRanLandsRef = useRef<Set<string>>(new Set());
+  const schedulesRef = useRef<ScheduleItem[]>(schedules);
+
+  useEffect(() => {
+    schedulesRef.current = schedules;
+  }, [schedules]);
 
   const selectedDayNum = selectedDate.slice(8, 10);
   const activeLand = lands.find((l) => l.id === activeLandId) ?? lands[0];
+  const activeLandIdResolved = activeLand?.id ?? null;
+
+  const isProactiveEnabled = proactiveMode && preferences.autoWeather;
+
+  const hasWeatherRisk = useMemo(() => {
+    if (!dashboardWeather) return false;
+    const condLower = dashboardWeather.kondisi.toLowerCase();
+    const rainNow =
+      condLower.includes("hujan") || condLower.includes("petir");
+    const rainSoon = dashboardForecast.some((f) =>
+      f.kondisi.toLowerCase().includes("hujan")
+    );
+    const highHumidity = dashboardWeather.kelembapan_persen >= 85;
+    return rainNow || rainSoon || highHumidity;
+  }, [dashboardWeather, dashboardForecast]);
 
   const daySchedules = schedules.filter((s) =>
     s.tanggal ? s.tanggal === selectedDate : s.dayNum === selectedDayNum
@@ -91,58 +203,107 @@ export default function JadwalPage() {
     return `Jalankan Agen AI Proaktif untuk mengecek jadwal ${landLabel} terhadap prakiraan BMKG 3 hari dan riwayat sawah Anda.`;
   }, [activeLand, dashboardWeather, dashboardForecast]);
 
-  const handleRunOptimizer = async () => {
-    if (!activeLand || !isUuid(activeLand.id)) {
-      showToast(
-        "Tambahkan minimal 1 lahan terlebih dahulu untuk menjalankan optimasi jadwal AI.",
-        "info"
-      );
+  const runOptimizer = useCallback(
+    async (isAuto: boolean) => {
+      if (!activeLandIdResolved || !isUuid(activeLandIdResolved)) {
+        if (!isAuto) {
+          showToast(
+            "Tambahkan minimal 1 lahan terlebih dahulu untuk menjalankan optimasi jadwal AI.",
+            "info"
+          );
+        }
+        return;
+      }
+
+      setIsOptimizing(true);
+      setAutoTriggered(isAuto);
+      setEditingDateIdx({});
+      try {
+        const result = await optimizeJadwalWithAi(activeLandIdResolved);
+        const resolved = resolveInitialActionStatuses(
+          result.aksi_disarankan,
+          activeLandIdResolved,
+          schedulesRef.current
+        );
+        setOptimization(result);
+        setActionStatuses(resolved.statuses);
+        setEditedDates(resolved.dates);
+        setTraceExpanded(true);
+        if (!isAuto) {
+          showToast(
+            `Analisis Agen AI selesai (${result.jejak_tool.length} tool dipanggil)!`,
+            "success"
+          );
+        }
+      } catch (error) {
+        if (!isAuto) {
+          showToast(
+            error instanceof Error
+              ? error.message
+              : "Gagal menjalankan optimasi jadwal Agen AI.",
+            "info"
+          );
+        }
+      } finally {
+        setIsOptimizing(false);
+      }
+    },
+    [activeLandIdResolved, showToast]
+  );
+
+  // Auto-trigger Agen AI Proaktif jika toggle Mode Proaktif + Penyesuaian Cuaca aktif & BMKG mendeteksi risiko
+  useEffect(() => {
+    if (
+      !isProactiveEnabled ||
+      apiMode !== "live" ||
+      !activeLandIdResolved ||
+      !isUuid(activeLandIdResolved) ||
+      !hasWeatherRisk ||
+      isOptimizing
+    ) {
       return;
     }
 
-    setIsOptimizing(true);
-    setApprovedIndices([]);
-    try {
-      const result = await optimizeJadwalWithAi(activeLand.id);
-      setOptimization(result);
-      showToast(
-        `Analisis Agen AI selesai (${result.jejak_tool.length} tool dipanggil)!`,
-        "success"
-      );
-    } catch (error) {
-      showToast(
-        error instanceof Error
-          ? error.message
-          : "Gagal menjalankan optimasi jadwal Agen AI.",
-        "info"
-      );
-    } finally {
-      setIsOptimizing(false);
+    if (autoRanLandsRef.current.has(activeLandIdResolved)) {
+      return;
     }
-  };
+
+    autoRanLandsRef.current.add(activeLandIdResolved);
+    void runOptimizer(true);
+  }, [
+    isProactiveEnabled,
+    apiMode,
+    activeLandIdResolved,
+    hasWeatherRisk,
+    isOptimizing,
+    runOptimizer,
+  ]);
 
   const executeSingleAction = (action: AksiDisarankanApi, index: number) => {
-    if (approvedIndices.includes(index)) return;
+    if ((actionStatuses[index] ?? "pending") !== "pending") return;
 
     const landName = activeLand?.name ?? "Lahan Aktif";
+    const targetDate = editedDates[index] || getActionDefaultDate(action);
+    const hitlKey = getActionHitlKey(action, activeLand?.id);
 
     if (action.tipe === "ubah_jadwal") {
       rescheduleSchedule(
         action.data.jadwal_id,
-        action.data.tanggal_baru,
+        targetDate,
         action.data.alasan
       );
       recordAiAction(
         `Jadwal Digeser AI: ${action.data.aktivitas}`,
         "Jadwal Disesuaikan Cuaca (HITL)",
-        `${action.data.aktivitas} dipindahkan ke ${formatShortDayMonthId(action.data.tanggal_baru)}.`
+        `${action.data.aktivitas} dipindahkan ke ${formatShortDayMonthId(targetDate)}.`,
+        "Disetujui"
       );
-      setSelectedDate(action.data.tanggal_baru);
+      setSelectedDate(targetDate);
     } else {
       addSchedule({
         lahanId: activeLand?.id,
-        tanggal: action.data.tanggal,
-        dayNum: action.data.tanggal.slice(8, 10),
+        tanggal: targetDate,
+        dayNum: targetDate.slice(8, 10),
         time: "07:30",
         title: action.data.aktivitas,
         subtitle: action.data.alasan || `${landName} (Proaktif Agen AI)`,
@@ -157,24 +318,45 @@ export default function JadwalPage() {
       recordAiAction(
         `Jadwal Proaktif AI: ${action.data.aktivitas}`,
         "Jadwal Proaktif Ditambahkan",
-        `${action.data.aktivitas} dijadwalkan pada ${formatShortDayMonthId(action.data.tanggal)}.`
+        `${action.data.aktivitas} dijadwalkan pada ${formatShortDayMonthId(targetDate)}.`,
+        "Disetujui"
       );
-      setSelectedDate(action.data.tanggal);
+      setSelectedDate(targetDate);
     }
 
-    setApprovedIndices((prev) => [...prev, index]);
+    saveHitlDecision(hitlKey, "approved", targetDate);
+    setActionStatuses((prev) => ({ ...prev, [index]: "approved" }));
+    setEditingDateIdx((prev) => ({ ...prev, [index]: false }));
     showToast(
       action.tipe === "ubah_jadwal"
-        ? `Jadwal berhasil digeser ke ${formatShortDayMonthId(action.data.tanggal_baru)}!`
-        : `Jadwal "${action.data.aktivitas}" ditambahkan!`,
+        ? `Jadwal berhasil digeser ke ${formatShortDayMonthId(targetDate)}!`
+        : `Jadwal "${action.data.aktivitas}" ditambahkan (${formatShortDayMonthId(targetDate)})!`,
       "success"
     );
   };
 
-  const executeAllActions = () => {
+  const rejectSingleAction = (action: AksiDisarankanApi, index: number) => {
+    if ((actionStatuses[index] ?? "pending") !== "pending") return;
+
+    const hitlKey = getActionHitlKey(action, activeLand?.id);
+    saveHitlDecision(hitlKey, "rejected");
+    recordAiAction(
+      `Usulan Jadwal Ditolak: ${action.data.aktivitas}`,
+      undefined,
+      undefined,
+      "Ditolak"
+    );
+    setActionStatuses((prev) => ({ ...prev, [index]: "rejected" }));
+    setEditingDateIdx((prev) => ({ ...prev, [index]: false }));
+    showToast("Usulan jadwal ditolak dan tidak dijalankan.", "info");
+  };
+
+  const executeAllPendingActions = () => {
     if (!optimization) return;
     optimization.aksi_disarankan.forEach((action, idx) => {
-      executeSingleAction(action, idx);
+      if ((actionStatuses[idx] ?? "pending") === "pending") {
+        executeSingleAction(action, idx);
+      }
     });
   };
 
@@ -184,10 +366,11 @@ export default function JadwalPage() {
     return "bg-[#FEF3C7] text-[#B45309]";
   };
 
-  const allApproved =
-    !!optimization &&
-    optimization.aksi_disarankan.length > 0 &&
-    approvedIndices.length >= optimization.aksi_disarankan.length;
+  const pendingActionCount = optimization
+    ? optimization.aksi_disarankan.filter(
+        (_act, idx) => (actionStatuses[idx] ?? "pending") === "pending"
+      ).length
+    : 0;
 
   return (
     <div className="animate-fade-up space-y-5">
@@ -221,7 +404,10 @@ export default function JadwalPage() {
                 onClick={() => {
                   setActiveLandId(land.id);
                   setOptimization(null);
-                  setApprovedIndices([]);
+                  setActionStatuses({});
+                  setEditedDates({});
+                  setEditingDateIdx({});
+                  setAutoTriggered(false);
                 }}
                 className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors ${
                   active
@@ -280,17 +466,54 @@ export default function JadwalPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Proactive Weather-Schedule AI Optimizer Card */}
         <section className="h-fit space-y-3 rounded-[20px] border border-[#C8E6D0] bg-[#E6F4EA] p-4 lg:col-span-5 lg:p-5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Sparkles className="size-4 text-[#1E6B38]" />
               <h2 className="text-[13px] font-bold text-[#143D22]">
                 Agen AI Optimasi Jadwal Proaktif
               </h2>
             </div>
-            <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-[#1E6B38]">
-              HITL
-            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isProactiveEnabled;
+                updatePreferences({
+                  proactiveMode: next,
+                  autoWeather: next,
+                });
+                showToast(
+                  next
+                    ? "Mode Agen AI Proaktif diaktifkan (otomatis cek risiko cuaca BMKG)."
+                    : "Mode Agen AI Proaktif dimatikan (beralih ke mode manual).",
+                  "info"
+                );
+              }}
+              title="Klik untuk mengaktifkan / mematikan Mode Agen AI Proaktif"
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                isProactiveEnabled
+                  ? "bg-[#1E6B38] text-white hover:bg-[#143D22]"
+                  : "bg-white/90 text-[#546658] hover:bg-white"
+              }`}
+            >
+              <span
+                className={`size-1.5 rounded-full ${
+                  isProactiveEnabled
+                    ? "animate-pulse bg-[#6EE79A]"
+                    : "bg-[#9CA3AF]"
+                }`}
+              />
+              <span>
+                {isProactiveEnabled ? "Proaktif Aktif" : "Mode Manual"}
+              </span>
+            </button>
           </div>
+
+          {autoTriggered && optimization && (
+            <p className="rounded-[10px] bg-white/75 px-2.5 py-1.5 text-[10.5px] font-medium text-[#1E6B38]">
+              Dipicu otomatis oleh <strong>Mode Agen AI Proaktif</strong> karena
+              terdeteksi risiko cuaca BMKG.
+            </p>
+          )}
 
           <p className="text-[12px] leading-[18px] text-[#24472E]">
             {optimization ? optimization.ringkasan : fallbackWeatherSummary}
@@ -311,33 +534,62 @@ export default function JadwalPage() {
             </div>
           )}
 
-          {/* Proposed Multi-Actions (ubah_jadwal & buat_jadwal) */}
+          {/* Proposed Multi-Actions (Complete HITL: Approve / Edit Date / Reject) */}
           {optimization && optimization.aksi_disarankan.length > 0 && (
             <div className="space-y-2">
-              <p className="text-[11px] font-bold text-[#143D22] uppercase">
-                Usulan Rencana Aksi ({optimization.aksi_disarankan.length})
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold text-[#143D22] uppercase">
+                  Usulan Rencana Aksi ({optimization.aksi_disarankan.length})
+                </p>
+                <span className="text-[10px] font-semibold text-[#1E6B38]">
+                  Persetujuan Petani (HITL)
+                </span>
+              </div>
               {optimization.aksi_disarankan.map((action, idx) => {
-                const isDone = approvedIndices.includes(idx);
+                const status = actionStatuses[idx] ?? "pending";
+                const isApproved = status === "approved";
+                const isRejected = status === "rejected";
+                const isPending = status === "pending";
                 const isReschedule = action.tipe === "ubah_jadwal";
+                const defaultDate = getActionDefaultDate(action);
+                const activeDate = editedDates[idx] || defaultDate;
+                const isEditing = Boolean(editingDateIdx[idx]);
+
                 return (
                   <div
                     key={`${action.tipe}-${idx}`}
-                    className="space-y-2 rounded-[14px] border border-[#C8E6D0] bg-white p-3"
+                    className={`space-y-2 rounded-[14px] border p-3 transition-opacity ${
+                      isRejected
+                        ? "border-[#E2E8DF] bg-white/60 opacity-75"
+                        : "border-[#C8E6D0] bg-white"
+                    }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-0.5">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase ${
-                            isReschedule
-                              ? "bg-[#FEF3C7] text-[#B45309]"
-                              : "bg-[#E6F4EA] text-[#1E6B38]"
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase ${
+                              isReschedule
+                                ? "bg-[#FEF3C7] text-[#B45309]"
+                                : "bg-[#E6F4EA] text-[#1E6B38]"
+                            }`}
+                          >
+                            <CalendarClock className="size-2.5" />
+                            {isReschedule ? "Geser Jadwal" : "Jadwal Baru"}
+                          </span>
+                          {activeDate !== defaultDate && !isRejected && (
+                            <span className="rounded-full bg-[#E0F2FE] px-2 py-0.5 text-[9.5px] font-semibold text-[#0369A1]">
+                              Disesuaikan
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className={`text-[12px] font-semibold ${
+                            isRejected
+                              ? "text-[#859689] line-through"
+                              : "text-[#162619]"
                           }`}
                         >
-                          <CalendarClock className="size-2.5" />
-                          {isReschedule ? "Geser Jadwal" : "Jadwal Baru"}
-                        </span>
-                        <p className="text-[12px] font-semibold text-[#162619]">
                           {action.data.aktivitas}
                         </p>
                         <p className="flex items-center gap-1 text-[11px] font-medium text-[#1E6B38]">
@@ -351,16 +603,12 @@ export default function JadwalPage() {
                                   : "Jadwal lama"}
                               </span>
                               <ArrowRight className="size-3" />
-                              <span>
-                                {formatShortDayMonthId(
-                                  action.data.tanggal_baru
-                                )}
-                              </span>
+                              <span>{formatShortDayMonthId(activeDate)}</span>
                             </>
                           ) : (
                             <span>
-                              {formatShortDayMonthId(action.data.tanggal)} •
-                              Prioritas {action.data.prioritas}
+                              {formatShortDayMonthId(activeDate)} • Prioritas{" "}
+                              {action.data.prioritas}
                             </span>
                           )}
                         </p>
@@ -370,85 +618,165 @@ export default function JadwalPage() {
                           </p>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        disabled={isDone}
-                        onClick={() => executeSingleAction(action, idx)}
-                        className={`shrink-0 rounded-full px-3 py-1.5 text-[10.5px] font-semibold text-white transition-all active:scale-95 ${
-                          isDone
-                            ? "bg-[#2E9E53]"
-                            : "bg-[#1E6B38] hover:bg-[#143D22]"
-                        }`}
-                      >
-                        {isDone ? "Diterapkan" : "Setujui"}
-                      </button>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-1">
+                        {isPending && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingDateIdx((prev) => ({
+                                  ...prev,
+                                  [idx]: !prev[idx],
+                                }))
+                              }
+                              title="Ubah tanggal sebelum menyetujui"
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                                isEditing
+                                  ? "border-[#1E6B38] bg-[#E6F4EA] text-[#1E6B38]"
+                                  : "border-[#E2E8DF] bg-[#F6F8F4] text-[#546658] hover:border-[#C8E6D0]"
+                              }`}
+                            >
+                              <Pencil className="size-2.5" />
+                              <span>Ubah</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => rejectSingleAction(action, idx)}
+                              className="inline-flex items-center gap-1 rounded-full border border-[#FECACA] bg-[#FEF2F2] px-2 py-1 text-[10px] font-semibold text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
+                            >
+                              <X className="size-2.5" />
+                              <span>Tolak</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => executeSingleAction(action, idx)}
+                              className="inline-flex items-center gap-1 rounded-full bg-[#1E6B38] px-3 py-1 text-[10.5px] font-semibold text-white transition-all hover:bg-[#143D22] active:scale-95"
+                            >
+                              <Check className="size-2.5" />
+                              <span>Setujui</span>
+                            </button>
+                          </>
+                        )}
+                        {isApproved && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#2E9E53] px-2.5 py-1 text-[10.5px] font-semibold text-white">
+                            <Check className="size-2.5" />
+                            <span>Diterapkan</span>
+                          </span>
+                        )}
+                        {isRejected && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#E2E8DF] px-2.5 py-1 text-[10.5px] font-semibold text-[#546658]">
+                            <X className="size-2.5" />
+                            <span>Ditolak</span>
+                          </span>
+                        )}
+                      </div>
                     </div>
+
+                    {isPending && isEditing && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-[#C8E6D0] bg-[#F6F8F4] px-2.5 py-1.5 text-[10.5px]">
+                        <label
+                          htmlFor={`jadwal-date-${idx}`}
+                          className="font-semibold text-[#143D22]"
+                        >
+                          Tanggal:
+                        </label>
+                        <input
+                          id={`jadwal-date-${idx}`}
+                          type="date"
+                          value={activeDate}
+                          onChange={(e) => {
+                            if (!e.target.value) return;
+                            setEditedDates((prev) => ({
+                              ...prev,
+                              [idx]: e.target.value,
+                            }));
+                          }}
+                          className="rounded-lg border border-[#C8E6D0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#162619] outline-none focus:border-[#1E6B38]"
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })}
 
-              {optimization.aksi_disarankan.length > 1 && (
+              {pendingActionCount > 1 && (
                 <button
                   type="button"
-                  disabled={allApproved}
-                  onClick={executeAllActions}
-                  className={`flex w-full items-center justify-center gap-1.5 rounded-[12px] py-2 text-[11.5px] font-semibold text-white transition-all ${
-                    allApproved
-                      ? "bg-[#2E9E53]"
-                      : "bg-[#143D22] hover:bg-[#0E2B18]"
-                  }`}
+                  onClick={executeAllPendingActions}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-[12px] bg-[#143D22] py-2 text-[11.5px] font-semibold text-white transition-all hover:bg-[#0E2B18]"
                 >
-                  {allApproved && <Check className="size-3.5" />}
+                  <Check className="size-3.5" />
                   <span>
-                    {allApproved
-                      ? "Semua Rencana Diterapkan"
-                      : `Setujui Semua (${optimization.aksi_disarankan.length} Aksi)`}
+                    Setujui Semua yang Tersisa ({pendingActionCount} Aksi)
                   </span>
                 </button>
               )}
             </div>
           )}
 
-          {/* Real Agent Execution Trace */}
+          {/* Collapsible Real Agent Execution Trace */}
           {optimization && optimization.jejak_tool.length > 0 && (
             <div className="space-y-1.5 rounded-[14px] border border-[#C8E6D0] bg-white/80 p-3">
-              <p className="text-[10px] font-bold text-[#143D22] uppercase">
-                Jejak Tool Agen ({optimization.jejak_tool.length} langkah)
-              </p>
-              <div className="space-y-1.5">
-                {optimization.jejak_tool.map((trace, idx) => (
-                  <div
-                    key={`${trace.tool}-${idx}`}
-                    className="flex items-start gap-2 text-[10.5px]"
-                  >
-                    <Check
-                      className="mt-0.5 size-3 shrink-0 text-[#1E6B38]"
-                      strokeWidth={3}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className="inline-flex items-center gap-1 font-mono text-[9.5px] font-semibold text-[#1E6B38]">
-                          <Wrench className="size-2.5" />
-                          {trace.tool}
-                        </span>
-                        <span className="font-mono text-[9.5px] text-[#546658]">
-                          {trace.durasi_ms} ms
-                        </span>
+              <button
+                type="button"
+                onClick={() => setTraceExpanded((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-2 text-left"
+              >
+                <p className="text-[10px] font-bold text-[#143D22] uppercase">
+                  Jejak Tool Agen ({optimization.jejak_tool.length} langkah)
+                </p>
+                <span className="inline-flex items-center gap-1 font-mono text-[9.5px] text-[#1E6B38]">
+                  <span>
+                    {optimization.jejak_tool.reduce(
+                      (sum, item) => sum + item.durasi_ms,
+                      0
+                    )}{" "}
+                    ms
+                  </span>
+                  {traceExpanded ? (
+                    <ChevronUp className="size-3.5" />
+                  ) : (
+                    <ChevronDown className="size-3.5" />
+                  )}
+                </span>
+              </button>
+              {traceExpanded && (
+                <div className="space-y-1.5 pt-1">
+                  {optimization.jejak_tool.map((trace, idx) => (
+                    <div
+                      key={`${trace.tool}-${idx}`}
+                      className="flex items-start gap-2 text-[10.5px]"
+                    >
+                      <Check
+                        className="mt-0.5 size-3 shrink-0 text-[#1E6B38]"
+                        strokeWidth={3}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-1 font-mono text-[9.5px] font-semibold text-[#1E6B38]">
+                            <Wrench className="size-2.5" />
+                            {trace.tool}
+                          </span>
+                          <span className="font-mono text-[9.5px] text-[#546658]">
+                            {trace.durasi_ms} ms
+                          </span>
+                        </div>
+                        <p className="leading-3.5 text-[#24472E]">
+                          {trace.ringkasan}
+                        </p>
                       </div>
-                      <p className="leading-3.5 text-[#24472E]">
-                        {trace.ringkasan}
-                      </p>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
-              onClick={handleRunOptimizer}
+              onClick={() => void runOptimizer(false)}
               disabled={isOptimizing || !activeLand}
               className="inline-flex items-center gap-1.5 rounded-full bg-[#1E6B38] px-3.5 py-2 text-[11px] font-semibold text-white transition-all hover:bg-[#143D22] active:scale-95 disabled:opacity-60"
             >
