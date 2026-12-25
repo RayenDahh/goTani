@@ -3,6 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { timingSafeEqual } from "node:crypto";
 import { GoogleGenAI, Type } from "@google/genai";
+import { runGroqAgentLoop } from "./groqFallback.js";
 
 dotenv.config();
 
@@ -11,6 +12,9 @@ const PORT = process.env.PORT || 5000;
 const BACKEND_INTERNAL_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:4000";
 const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY;
 const AGENT_MODE = process.env.AGENT_MODE || "mock"; // "mock" atau "live"
+const AI_PROVIDER = (process.env.AI_PROVIDER || "auto").trim().toLowerCase(); // "auto" | "gemini" | "groq"
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY?.trim() || "";
+const GROQ_API_KEY = process.env.GROQ_API_KEY?.trim() || "";
 
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
@@ -57,19 +61,33 @@ if (!["mock", "live"].includes(AGENT_MODE)) {
   throw new Error("AGENT_MODE harus bernilai mock atau live.");
 }
 
+if (!["auto", "gemini", "groq"].includes(AI_PROVIDER)) {
+  throw new Error("AI_PROVIDER harus bernilai auto, gemini, atau groq.");
+}
+
 if (!INTERNAL_API_KEY) {
   throw new Error("INTERNAL_API_KEY belum dikonfigurasi.");
 }
 
-if (AGENT_MODE === "live" && !process.env.GEMINI_API_KEY) {
-  throw new Error("GEMINI_API_KEY wajib tersedia pada mode live.");
+if (AGENT_MODE === "live") {
+  if (AI_PROVIDER === "gemini" && !GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY wajib tersedia saat AI_PROVIDER=gemini.");
+  }
+  if (AI_PROVIDER === "groq" && !GROQ_API_KEY) {
+    throw new Error("GROQ_API_KEY wajib tersedia saat AI_PROVIDER=groq.");
+  }
+  if (AI_PROVIDER === "auto" && !GEMINI_API_KEY && !GROQ_API_KEY) {
+    throw new Error("Minimal salah satu dari GEMINI_API_KEY atau GROQ_API_KEY wajib tersedia pada mode live.");
+  }
 }
 
-const ai = AGENT_MODE === "live"
-  ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
+const ai = AGENT_MODE === "live" && GEMINI_API_KEY
+  ? new GoogleGenAI({ apiKey: GEMINI_API_KEY })
   : null;
 const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
+const GROQ_MODEL = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
+const GROQ_VISION_MODEL = process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct";
 
 function getTodayJakarta() {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -519,6 +537,62 @@ async function fetchImageAsPart(imageUrl) {
   };
 }
 
+async function dispatchAgentTool(name, args, authorization, jejakTool, bahasa) {
+  const t0 = Date.now();
+  let output = {};
+
+  if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, authorization);
+  else if (name === "cari_pengetahuan") output = await eksekusiCariPengetahuan(args);
+  else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, authorization);
+  else if (name === "ambil_jadwal_lahan") output = await eksekusiAmbilJadwalLahan(args, authorization);
+  else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
+
+  jejakTool.push(
+    buildToolTraceEntry(name, args, output, Date.now() - t0, bahasa)
+  );
+  return output;
+}
+
+async function runWithProviderFallback({
+  runGemini,
+  runGroq,
+  jejakTool,
+  bahasa,
+  groqModelLabel
+}) {
+  const preferGroqOnly = AI_PROVIDER === "groq" || (!ai && Boolean(GROQ_API_KEY));
+  if (preferGroqOnly) {
+    return { result: await runGroq(), providerUsed: "groq" };
+  }
+
+  try {
+    return { result: await runGemini(), providerUsed: "gemini" };
+  } catch (geminiError) {
+    if (AI_PROVIDER === "gemini" || !GROQ_API_KEY) {
+      throw geminiError;
+    }
+
+    console.warn(
+      `[AI Agent] Gemini gagal (${geminiError?.message || "Unknown"}), otomatis fallback ke Groq (${groqModelLabel})...`
+    );
+
+    jejakTool.length = 0;
+    jejakTool.push({
+      tool: "provider_fallback",
+      label: bahasa === "en" ? "Auto-Fallback to Groq" : "Auto-Fallback ke Groq",
+      status: "fallback",
+      durasi_ms: 1,
+      ringkasan:
+        bahasa === "en"
+          ? `Primary Gemini unavailable — automatically switched to Groq (${groqModelLabel})`
+          : `Gemini sedang sibuk — dialihkan otomatis ke Groq (${groqModelLabel})`,
+      sumber: "Resilient Multi-LLM Router"
+    });
+
+    return { result: await runGroq(), providerUsed: "groq" };
+  }
+}
+
 // ==========================================
 // 4. ENDPOINT 1: POST /agent/diagnosa
 // ==========================================
@@ -613,6 +687,8 @@ app.post("/agent/diagnosa", requireAgentAccess, async (req, res) => {
 
     const startVision = Date.now();
     const imagePart = await fetchImageAsPart(image_url);
+    const imageDataUrl = `data:${imagePart.inlineData.mimeType};base64,${imagePart.inlineData.data}`;
+    const authorizationHeader = req.get("Authorization");
     const instruksiBahasa =
       bahasa === "en"
         ? "ALL output text fields (nama_opt, kondisi, dampak_ke_tanaman, rekomendasi_pht, judul_tugas, pesan_foto_ulang, alasan_rujukan) MUST be written in natural English."
@@ -636,56 +712,43 @@ ATURAN WAJIB:
 5. Jika foto buram/bukan tanaman padi/tidak jelas, set perlu_foto_ulang = true dan opt_id = "tidak_dikenali".
 6. Jika keyakinan rendah (< 0.65) atau gejala berat, set rujuk_penyuluh = true.`;
 
-    let contents = [
-      {
-        role: "user",
-        parts: [{ text: promptSistem }, imagePart]
-      }
-    ];
-
-    for (let i = 0; i < 3; i++) {
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents,
-        config: {
-          tools: [{ functionDeclarations: toolsDeclaration }]
+    const runDiagnosaGemini = async () => {
+      let contents = [
+        {
+          role: "user",
+          parts: [{ text: promptSistem }, imagePart]
         }
-      });
+      ];
 
-      const candidate = response.candidates?.[0];
-      const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
-
-      if (!functionCalls || functionCalls.length === 0) break;
-
-      contents.push(candidate.content);
-      const toolResponses = [];
-
-      for (const part of functionCalls) {
-        const { name, args } = part.functionCall;
-        const t0 = Date.now();
-        let output = {};
-
-        if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
-        else if (name === "cari_pengetahuan") output = await eksekusiCariPengetahuan(args);
-        else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
-        else if (name === "ambil_jadwal_lahan") output = await eksekusiAmbilJadwalLahan(args, req.get("Authorization"));
-        else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
-
-        jejakTool.push(
-          buildToolTraceEntry(name, args, output, Date.now() - t0, bahasa)
-        );
-
-        toolResponses.push({
-          functionResponse: { name, response: output }
+      for (let i = 0; i < 3; i++) {
+        const response = await ai.models.generateContent({
+          model: MODEL_NAME,
+          contents,
+          config: {
+            tools: [{ functionDeclarations: toolsDeclaration }]
+          }
         });
+
+        const candidate = response.candidates?.[0];
+        const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
+
+        if (!functionCalls || functionCalls.length === 0) break;
+
+        contents.push(candidate.content);
+        const toolResponses = [];
+
+        for (const part of functionCalls) {
+          const { name, args } = part.functionCall;
+          const output = await dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa);
+          toolResponses.push({
+            functionResponse: { name, response: output }
+          });
+        }
+
+        contents.push({ role: "user", parts: toolResponses });
       }
 
-      contents.push({ role: "user", parts: toolResponses });
-    }
-
-    const visionDurationMs = Date.now() - startVision;
-
-    const finalResponse = await ai.models.generateContent({
+      const finalResponse = await ai.models.generateContent({
       model: MODEL_NAME,
       contents: [
         ...contents,
@@ -758,7 +821,60 @@ ATURAN WAJIB:
       }
     });
 
-    const parsedData = JSON.parse(finalResponse.text);
+      return JSON.parse(finalResponse.text);
+    };
+
+    const runDiagnosaGroq = async () => {
+      return runGroqAgentLoop({
+        apiKey: GROQ_API_KEY,
+        model: GROQ_VISION_MODEL,
+        prompt: promptSistem,
+        imageDataUrl,
+        executeTool: (name, args) =>
+          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
+        finalJsonInstruction: `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
+{
+  "hasil_deteksi": {
+    "nama_opt": "string",
+    "opt_id": "sehat|blast|hawar_daun_bakteri|bercak_coklat|tungro|wereng_coklat|penggerek_batang|keong_mas|tidak_dikenali",
+    "kategori": "penyakit_jamur|penyakit_bakteri|penyakit_virus|hama|sehat|tidak_dikenali",
+    "tingkat_keyakinan": 0.0,
+    "status_keyakinan": "tinggi|sedang|rendah",
+    "perlu_foto_ulang": false,
+    "pesan_foto_ulang": null,
+    "rujuk_penyuluh": false,
+    "alasan_rujukan": null
+  },
+  "analisis_cuaca": {
+    "lokasi": "string",
+    "kondisi": "string",
+    "suhu_celcius": 28,
+    "kelembapan_persen": 80,
+    "curah_hujan_mm": null,
+    "sumber": "BMKG",
+    "diperbarui_pada": "ISO string",
+    "dampak_ke_tanaman": "string"
+  },
+  "rekomendasi_pht": ["langkah 1", "langkah 2"],
+  "saran_jadwal_baru": {
+    "judul_tugas": "string",
+    "tanggal_disarankan": "${getTodayJakarta()}",
+    "prioritas": "rendah|sedang|tinggi"
+  }
+}
+Jika cuaca tidak tersedia, set analisis_cuaca menjadi null. Jangan pernah menyebut dosis pestisida kimia.`
+      });
+    };
+
+    const { result: parsedData, providerUsed } = await runWithProviderFallback({
+      runGemini: runDiagnosaGemini,
+      runGroq: runDiagnosaGroq,
+      jejakTool,
+      bahasa,
+      groqModelLabel: GROQ_VISION_MODEL
+    });
+
+    const visionDurationMs = Date.now() - startVision;
     const detectedName = parsedData?.hasil_deteksi?.nama_opt || "Tanaman Padi";
     const detectedConf =
       typeof parsedData?.hasil_deteksi?.tingkat_keyakinan === "number"
@@ -773,7 +889,9 @@ ATURAN WAJIB:
       ringkasan: detectedConf !== null
         ? `${detectedName} (keyakinan ${detectedConf}%)`
         : detectedName,
-      sumber: `Gemini Vision (${MODEL_NAME})`
+      sumber: providerUsed === "groq"
+        ? `Groq Vision (${GROQ_VISION_MODEL})`
+        : `Gemini Vision (${MODEL_NAME})`
     });
 
     return res.json({
@@ -895,121 +1013,155 @@ ATURAN WAJIB:
 6. JANGAN PERNAH menyebut dosis pestisida/bahan kimia.
 7. Untuk pertanyaan tentang penyakit, hama, pemupukan, fase tanam, atau budidaya padi Kuningan, panggil tool 'cari_pengetahuan' terlebih dahulu agar jawaban merujuk pada basis pengetahuan PHT (sebutkan sumber singkatnya jika relevan).`;
 
+    const authorizationHeader = req.get("Authorization");
     const userParts = [{ text: promptChat }];
+    let chatImageDataUrl = null;
     if (image_url) {
       const tImg = Date.now();
       const imgPart = await fetchImageAsPart(image_url);
       userParts.push(imgPart);
+      chatImageDataUrl = `data:${imgPart.inlineData.mimeType};base64,${imgPart.inlineData.data}`;
       jejakTool.push({
         tool: "deteksi_gambar",
         label: bahasa === "en" ? "Read Attached Leaf Photo" : "Analisis Foto Lampiran",
         status: "ok",
         durasi_ms: Date.now() - tImg,
         ringkasan: bahasa === "en" ? "Loaded farmer's photo for visual context" : "Memuat foto tanaman petani untuk analisis visual",
-        sumber: `Gemini Vision (${MODEL_NAME})`
+        sumber: AI_PROVIDER === "groq" ? `Groq Vision (${GROQ_VISION_MODEL})` : `Gemini Vision (${MODEL_NAME})`
       });
     }
 
-    let contents = [{ role: "user", parts: userParts }];
+    const runChatGemini = async () => {
+      let contents = [{ role: "user", parts: userParts }];
 
-    for (let i = 0; i < 3; i++) {
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents,
-        config: {
-          tools: [{ functionDeclarations: toolsDeclaration }]
-        }
-      });
-
-      const candidate = response.candidates?.[0];
-      const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
-
-      if (!functionCalls || functionCalls.length === 0) break;
-
-      contents.push(candidate.content);
-      const toolResponses = [];
-
-      for (const part of functionCalls) {
-        const { name, args } = part.functionCall;
-        const t0 = Date.now();
-        let output = {};
-
-        if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
-        else if (name === "cari_pengetahuan") output = await eksekusiCariPengetahuan(args);
-        else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
-        else if (name === "ambil_jadwal_lahan") output = await eksekusiAmbilJadwalLahan(args, req.get("Authorization"));
-        else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
-
-        jejakTool.push(
-          buildToolTraceEntry(name, args, output, Date.now() - t0, bahasa)
-        );
-
-        toolResponses.push({
-          functionResponse: { name, response: output }
+      for (let i = 0; i < 3; i++) {
+        const response = await ai.models.generateContent({
+          model: MODEL_NAME,
+          contents,
+          config: {
+            tools: [{ functionDeclarations: toolsDeclaration }]
+          }
         });
+
+        const candidate = response.candidates?.[0];
+        const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
+
+        if (!functionCalls || functionCalls.length === 0) break;
+
+        contents.push(candidate.content);
+        const toolResponses = [];
+
+        for (const part of functionCalls) {
+          const { name, args } = part.functionCall;
+          const output = await dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa);
+          toolResponses.push({
+            functionResponse: { name, response: output }
+          });
+        }
+
+        contents.push({ role: "user", parts: toolResponses });
       }
 
-      contents.push({ role: "user", parts: toolResponses });
-    }
-
-    const finalChat = await ai.models.generateContent({
-      model: MODEL_NAME,
-      contents: [
-        ...contents,
-        {
-          role: "user",
-          parts: [{ text: `Berikan balasan akhir dalam JSON sesuai skema menggunakan bahasa: ${bahasa}.` }]
-        }
-      ],
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            balasan: {
-              type: Type.OBJECT,
-              properties: {
-                teks: { type: Type.STRING },
-                tingkat_keyakinan: { type: Type.NUMBER, nullable: true },
-                rujuk_penyuluh: { type: Type.BOOLEAN },
-                aksi_disarankan: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      tipe: { type: Type.STRING, enum: ["buat_jadwal", "ubah_jadwal"] },
-                      data: {
-                        type: Type.OBJECT,
-                        properties: {
-                          jadwal_id: { type: Type.STRING, nullable: true, description: "Wajib untuk tipe ubah_jadwal (UUID dari ambil_jadwal_lahan)" },
-                          tanggal_lama: { type: Type.STRING, nullable: true, description: "Format YYYY-MM-DD (untuk ubah_jadwal)" },
-                          tanggal_baru: { type: Type.STRING, nullable: true, description: "Format YYYY-MM-DD (wajib untuk ubah_jadwal)" },
-                          tanggal: { type: Type.STRING, nullable: true, description: "Format YYYY-MM-DD (wajib untuk buat_jadwal)" },
-                          aktivitas: { type: Type.STRING },
-                          jenis_aktivitas: {
-                            type: Type.STRING,
-                            nullable: true,
-                            enum: ["tanam", "pemupukan", "penyemprotan", "pengairan", "penyiangan", "pengendalian_opt", "pemantauan", "panen", "lainnya"]
+      const finalChat = await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents: [
+          ...contents,
+          {
+            role: "user",
+            parts: [{ text: `Berikan balasan akhir dalam JSON sesuai skema menggunakan bahasa: ${bahasa}.` }]
+          }
+        ],
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              balasan: {
+                type: Type.OBJECT,
+                properties: {
+                  teks: { type: Type.STRING },
+                  tingkat_keyakinan: { type: Type.NUMBER, nullable: true },
+                  rujuk_penyuluh: { type: Type.BOOLEAN },
+                  aksi_disarankan: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        tipe: { type: Type.STRING, enum: ["buat_jadwal", "ubah_jadwal"] },
+                        data: {
+                          type: Type.OBJECT,
+                          properties: {
+                            jadwal_id: { type: Type.STRING, nullable: true, description: "Wajib untuk tipe ubah_jadwal (UUID dari ambil_jadwal_lahan)" },
+                            tanggal_lama: { type: Type.STRING, nullable: true, description: "Format YYYY-MM-DD (untuk ubah_jadwal)" },
+                            tanggal_baru: { type: Type.STRING, nullable: true, description: "Format YYYY-MM-DD (wajib untuk ubah_jadwal)" },
+                            tanggal: { type: Type.STRING, nullable: true, description: "Format YYYY-MM-DD (wajib untuk buat_jadwal)" },
+                            aktivitas: { type: Type.STRING },
+                            jenis_aktivitas: {
+                              type: Type.STRING,
+                              nullable: true,
+                              enum: ["tanam", "pemupukan", "penyemprotan", "pengairan", "penyiangan", "pengendalian_opt", "pemantauan", "panen", "lainnya"]
+                            },
+                            prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] },
+                            alasan: { type: Type.STRING, nullable: true }
                           },
-                          prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] },
-                          alasan: { type: Type.STRING, nullable: true }
-                        },
-                        required: ["aktivitas", "prioritas"]
-                      }
-                    },
-                    required: ["tipe", "data"]
+                          required: ["aktivitas", "prioritas"]
+                        }
+                      },
+                      required: ["tipe", "data"]
+                    }
                   }
-                }
-              },
-              required: ["teks", "rujuk_penyuluh", "aksi_disarankan"]
-            }
-          },
-          required: ["balasan"]
+                },
+                required: ["teks", "rujuk_penyuluh", "aksi_disarankan"]
+              }
+            },
+            required: ["balasan"]
+          }
+        }
+      });
+
+      return JSON.parse(finalChat.text);
+    };
+
+    const groqChatModel = chatImageDataUrl ? GROQ_VISION_MODEL : GROQ_MODEL;
+    const runChatGroq = async () => {
+      return runGroqAgentLoop({
+        apiKey: GROQ_API_KEY,
+        model: groqChatModel,
+        prompt: promptChat,
+        imageDataUrl: chatImageDataUrl,
+        executeTool: (name, args) =>
+          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
+        finalJsonInstruction: `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
+{
+  "balasan": {
+    "teks": "jawaban praktis dan ramah untuk petani",
+    "tingkat_keyakinan": 0.9,
+    "rujuk_penyuluh": false,
+    "aksi_disarankan": [
+      {
+        "tipe": "buat_jadwal",
+        "data": {
+          "tanggal": "YYYY-MM-DD",
+          "aktivitas": "judul kegiatan",
+          "jenis_aktivitas": "tanam|pemupukan|penyemprotan|pengairan|penyiangan|pengendalian_opt|pemantauan|panen|lainnya",
+          "prioritas": "rendah|sedang|tinggi",
+          "alasan": "alasan singkat"
         }
       }
-    });
+    ]
+  }
+}
+Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (UUID dari ambil_jadwal_lahan), tanggal_lama, tanggal_baru, aktivitas, prioritas, alasan. Jika tidak perlu perubahan jadwal, isi "aksi_disarankan": []. Jangan pernah menyebut dosis pestisida kimia.`
+      });
+    };
 
-    const parsedChat = JSON.parse(finalChat.text);
+    const { result: parsedChat, providerUsed } = await runWithProviderFallback({
+      runGemini: runChatGemini,
+      runGroq: runChatGroq,
+      jejakTool,
+      bahasa,
+      groqModelLabel: groqChatModel
+    });
 
     if (jejakTool.length === 0) {
       jejakTool.push({
@@ -1021,7 +1173,7 @@ ATURAN WAJIB:
           bahasa === "en"
             ? `Evaluated ${konteks_lahan.varietas || "rice"} (${konteks_lahan.fase_tanam || "-"}) context — answered directly without external tool calls`
             : `Mengevaluasi konteks ${konteks_lahan.varietas || "padi"} (${konteks_lahan.fase_tanam || "-"}) — dijawab langsung tanpa panggilan tool eksternal`,
-        sumber: `Gemini (${MODEL_NAME})`
+        sumber: providerUsed === "groq" ? `Groq (${groqChatModel})` : `Gemini (${MODEL_NAME})`
       });
     }
 
@@ -1046,7 +1198,17 @@ ATURAN WAJIB:
 });
 
 app.get("/health", (req, res) => {
-  res.json({ status: "ok", service: "goTani-ai-agent", mode: AGENT_MODE, model: MODEL_NAME });
+  res.json({
+    status: "ok",
+    service: "goTani-ai-agent",
+    mode: AGENT_MODE,
+    provider: AI_PROVIDER,
+    model: MODEL_NAME,
+    geminiConfigured: Boolean(GEMINI_API_KEY),
+    groqFallbackEnabled: Boolean(GROQ_API_KEY),
+    groqModel: GROQ_MODEL,
+    groqVisionModel: GROQ_VISION_MODEL
+  });
 });
 
 // ==========================================
@@ -1131,106 +1293,135 @@ ATURAN PERENCANAAN:
 - Jika tidak ada konflik jadwal, tetap tulis ringkasan yang jelas dan jujur berdasarkan data BMKG & jadwal nyata, serta usulkan maksimal 1-2 aksi proaktif yang paling bermanfaat (atau kosongkan jika sudah optimal).
 - JANGAN mengarang jadwal_id atau data cuaca. JANGAN pernah menyebut dosis pestisida kimia.`;
 
-    let contents = [{ role: "user", parts: [{ text: promptOptimasi }] }];
+    const authorizationHeader = req.get("Authorization");
 
-    for (let i = 0; i < 4; i++) {
-      const response = await ai.models.generateContent({
+    const runOptimasiGemini = async () => {
+      let contents = [{ role: "user", parts: [{ text: promptOptimasi }] }];
+
+      for (let i = 0; i < 4; i++) {
+        const response = await ai.models.generateContent({
+          model: MODEL_NAME,
+          contents,
+          config: {
+            tools: [{ functionDeclarations: toolsDeclaration }]
+          }
+        });
+
+        const candidate = response.candidates?.[0];
+        const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
+
+        if (!functionCalls || functionCalls.length === 0) break;
+
+        contents.push(candidate.content);
+        const toolResponses = [];
+
+        for (const part of functionCalls) {
+          const { name, args } = part.functionCall;
+          const output = await dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa);
+          toolResponses.push({
+            functionResponse: { name, response: output }
+          });
+        }
+
+        contents.push({ role: "user", parts: toolResponses });
+      }
+
+      const finalPlan = await ai.models.generateContent({
         model: MODEL_NAME,
-        contents,
+        contents: [
+          ...contents,
+          {
+            role: "user",
+            parts: [
+              {
+                text: `Susun hasil akhir optimasi jadwal dalam JSON sesuai skema menggunakan bahasa: ${bahasa}. Pastikan semua tanggal berformat YYYY-MM-DD dan >= ${today}.`
+              }
+            ]
+          }
+        ],
         config: {
-          tools: [{ functionDeclarations: toolsDeclaration }]
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              ringkasan: { type: Type.STRING },
+              konflik_terdeteksi: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              },
+              aksi_disarankan: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    tipe: { type: Type.STRING, enum: ["buat_jadwal", "ubah_jadwal"] },
+                    data: {
+                      type: Type.OBJECT,
+                      properties: {
+                        jadwal_id: { type: Type.STRING, nullable: true },
+                        tanggal_lama: { type: Type.STRING, nullable: true },
+                        tanggal_baru: { type: Type.STRING, nullable: true },
+                        tanggal: { type: Type.STRING, nullable: true },
+                        aktivitas: { type: Type.STRING },
+                        jenis_aktivitas: {
+                          type: Type.STRING,
+                          nullable: true,
+                          enum: ["tanam", "pemupukan", "penyemprotan", "pengairan", "penyiangan", "pengendalian_opt", "pemantauan", "panen", "lainnya"]
+                        },
+                        prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] },
+                        alasan: { type: Type.STRING, nullable: true }
+                      },
+                      required: ["aktivitas", "prioritas"]
+                    }
+                  },
+                  required: ["tipe", "data"]
+                }
+              }
+            },
+            required: ["ringkasan", "konflik_terdeteksi", "aksi_disarankan"]
+          }
         }
       });
 
-      const candidate = response.candidates?.[0];
-      const functionCalls = candidate?.content?.parts?.filter((p) => p.functionCall);
+      return JSON.parse(finalPlan.text);
+    };
 
-      if (!functionCalls || functionCalls.length === 0) break;
-
-      contents.push(candidate.content);
-      const toolResponses = [];
-
-      for (const part of functionCalls) {
-        const { name, args } = part.functionCall;
-        const t0 = Date.now();
-        let output = {};
-
-        if (name === "cek_cuaca") output = await eksekusiCekCuaca(args, req.get("Authorization"));
-        else if (name === "cari_pengetahuan") output = await eksekusiCariPengetahuan(args);
-        else if (name === "ambil_riwayat_lahan") output = await eksekusiAmbilRiwayatLahan(args, req.get("Authorization"));
-        else if (name === "ambil_jadwal_lahan") output = await eksekusiAmbilJadwalLahan(args, req.get("Authorization"));
-        else if (name === "usulkan_jadwal") output = eksekusiUsulkanJadwal(args);
-
-        jejakTool.push(
-          buildToolTraceEntry(name, args, output, Date.now() - t0, bahasa)
-        );
-
-        toolResponses.push({
-          functionResponse: { name, response: output }
-        });
+    const runOptimasiGroq = async () => {
+      return runGroqAgentLoop({
+        apiKey: GROQ_API_KEY,
+        model: GROQ_MODEL,
+        prompt: promptOptimasi,
+        maxIterations: 4,
+        executeTool: (name, args) =>
+          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
+        finalJsonInstruction: `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
+{
+  "ringkasan": "ringkasan kondisi cuaca BMKG & audit jadwal",
+  "konflik_terdeteksi": ["konflik 1"],
+  "aksi_disarankan": [
+    {
+      "tipe": "buat_jadwal",
+      "data": {
+        "tanggal": "${today}",
+        "aktivitas": "judul tugas",
+        "jenis_aktivitas": "pemantauan",
+        "prioritas": "tinggi",
+        "alasan": "alasan singkat"
       }
-
-      contents.push({ role: "user", parts: toolResponses });
     }
+  ]
+}
+Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (UUID dari ambil_jadwal_lahan), tanggal_lama, tanggal_baru (>= ${today}), aktivitas, prioritas, alasan. Pastikan semua tanggal berformat YYYY-MM-DD dan >= ${today}.`
+      });
+    };
 
-    const finalPlan = await ai.models.generateContent({
-      model: MODEL_NAME,
-      contents: [
-        ...contents,
-        {
-          role: "user",
-          parts: [
-            {
-              text: `Susun hasil akhir optimasi jadwal dalam JSON sesuai skema menggunakan bahasa: ${bahasa}. Pastikan semua tanggal berformat YYYY-MM-DD dan >= ${today}.`
-            }
-          ]
-        }
-      ],
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            ringkasan: { type: Type.STRING },
-            konflik_terdeteksi: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING }
-            },
-            aksi_disarankan: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  tipe: { type: Type.STRING, enum: ["buat_jadwal", "ubah_jadwal"] },
-                  data: {
-                    type: Type.OBJECT,
-                    properties: {
-                      jadwal_id: { type: Type.STRING, nullable: true },
-                      tanggal_lama: { type: Type.STRING, nullable: true },
-                      tanggal_baru: { type: Type.STRING, nullable: true },
-                      tanggal: { type: Type.STRING, nullable: true },
-                      aktivitas: { type: Type.STRING },
-                      jenis_aktivitas: {
-                        type: Type.STRING,
-                        nullable: true,
-                        enum: ["tanam", "pemupukan", "penyemprotan", "pengairan", "penyiangan", "pengendalian_opt", "pemantauan", "panen", "lainnya"]
-                      },
-                      prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] },
-                      alasan: { type: Type.STRING, nullable: true }
-                    },
-                    required: ["aktivitas", "prioritas"]
-                  }
-                },
-                required: ["tipe", "data"]
-              }
-            }
-          },
-          required: ["ringkasan", "konflik_terdeteksi", "aksi_disarankan"]
-        }
-      }
+    const { result: parsed, providerUsed } = await runWithProviderFallback({
+      runGemini: runOptimasiGemini,
+      runGroq: runOptimasiGroq,
+      jejakTool,
+      bahasa,
+      groqModelLabel: GROQ_MODEL
     });
-
-    const parsed = JSON.parse(finalPlan.text);
 
     if (jejakTool.length === 0) {
       jejakTool.push({
@@ -1239,7 +1430,7 @@ ATURAN PERENCANAAN:
         status: "ok",
         durasi_ms: Date.now() - startedAt,
         ringkasan: "Evaluasi jadwal & kondisi lahan selesai",
-        sumber: `Gemini (${MODEL_NAME})`
+        sumber: providerUsed === "groq" ? `Groq (${GROQ_MODEL})` : `Gemini (${MODEL_NAME})`
       });
     }
 
