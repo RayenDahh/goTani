@@ -128,6 +128,17 @@ function calculateUsiaHst(
 /**
  * Mengubah bentuk database menjadi respons kontrak API.
  */
+function deriveFaseTanam(usiaHst: number | null): string {
+    if (usiaHst === null || usiaHst <= 14) return "persemaian";
+    if (usiaHst <= 45) return "vegetatif";
+    if (usiaHst <= 55) return "primordia";
+    if (usiaHst <= 70) return "bunting";
+    if (usiaHst <= 80) return "berbunga";
+    if (usiaHst <= 95) return "pengisian_bulir";
+    if (usiaHst <= 110) return "pemasakan";
+    return "panen";
+}
+
 function mapLahan(row: LahanRow) {
     return {
         lahan_id: row.id,
@@ -144,7 +155,7 @@ function mapLahan(row: LahanRow) {
         lon: row.lon,
         tanggal_mulai_tanam: row.tanggal_mulai_tanam,
         usia_hst: calculateUsiaHst(row.tanggal_mulai_tanam),
-        fase_tanam: row.fase_tanam,
+        fase_tanam: deriveFaseTanam(calculateUsiaHst(row.tanggal_mulai_tanam)),
         estimasi_panen: row.estimasi_panen
     };
 }

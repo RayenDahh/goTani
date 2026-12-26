@@ -187,6 +187,19 @@ function getDisclaimer(language: string): string {
     return "Hasil ini bantuan AI dan bukan pengganti penyuluh. Untuk dosis pestisida, konsultasikan dengan PPL setempat.";
 }
 
+function deriveFaseTanamFromHst(
+    usiaHst: number | null
+): (typeof FASE_TANAM)[number] {
+    if (usiaHst === null || usiaHst <= 14) return "persemaian";
+    if (usiaHst <= 45) return "vegetatif";
+    if (usiaHst <= 55) return "primordia";
+    if (usiaHst <= 70) return "bunting";
+    if (usiaHst <= 80) return "berbunga";
+    if (usiaHst <= 95) return "pengisian_bulir";
+    if (usiaHst <= 110) return "pemasakan";
+    return "panen";
+}
+
 // ============================================
 // POST /api/v1/diagnosa
 // Menganalisis foto tanaman melalui AI Agent
@@ -402,20 +415,23 @@ router.post(
 
             const bahasa = profile.bahasa === "en" ? "en" : "id";
 
-            // 3. Tentukan fase dan usia tanaman.
-            const faseTanam = requestedFase ?? lahan.fase_tanam;
+            // 3. Tentukan usia dan fase tanaman (selalu hitung dinamis dari HST bila tidak diminta eksplisit).
+            const usiaHst = requestedUsia ??
+                calculateUsiaHst(lahan.tanggal_mulai_tanam);
+
+            const faseTanam =
+                requestedFase !== undefined && requestedFase !== null
+                    ? requestedFase
+                    : deriveFaseTanamFromHst(usiaHst);
 
             if (!isOneOf(FASE_TANAM, faseTanam)) {
                 return sendError(
                     res,
                     422,
                     "VALIDATION_ERROR",
-                    "Fase tanam belum tersedia. Lengkapi data fase tanam pada lahan."
+                    "Fase tanam tidak valid."
                 );
             }
-
-            const usiaHst = requestedUsia ??
-                calculateUsiaHst(lahan.tanggal_mulai_tanam);
 
             // 4. Pastikan foto berasal dari bucket dan folder pengguna.
             const supabaseUrl = process.env.SUPABASE_URL;
