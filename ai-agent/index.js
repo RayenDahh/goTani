@@ -3,7 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { timingSafeEqual } from "node:crypto";
 import { GoogleGenAI, Type } from "@google/genai";
-import { runGroqAgentLoop } from "./groqFallback.js";
+import { OPENROUTER_API_URL, runGroqAgentLoop } from "./groqFallback.js";
 
 dotenv.config();
 
@@ -12,9 +12,10 @@ const PORT = process.env.PORT || 5000;
 const BACKEND_INTERNAL_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:4000";
 const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY;
 const AGENT_MODE = process.env.AGENT_MODE || "mock"; // "mock" atau "live"
-const AI_PROVIDER = (process.env.AI_PROVIDER || "auto").trim().toLowerCase(); // "auto" | "gemini" | "groq"
+const AI_PROVIDER = (process.env.AI_PROVIDER || "auto").trim().toLowerCase(); // "auto" | "gemini" | "groq" | "openrouter"
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY?.trim() || "";
 const GROQ_API_KEY = process.env.GROQ_API_KEY?.trim() || "";
+const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY?.trim() || "";
 
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
@@ -61,8 +62,8 @@ if (!["mock", "live"].includes(AGENT_MODE)) {
   throw new Error("AGENT_MODE harus bernilai mock atau live.");
 }
 
-if (!["auto", "gemini", "groq"].includes(AI_PROVIDER)) {
-  throw new Error("AI_PROVIDER harus bernilai auto, gemini, atau groq.");
+if (!["auto", "gemini", "groq", "openrouter"].includes(AI_PROVIDER)) {
+  throw new Error("AI_PROVIDER harus bernilai auto, gemini, groq, atau openrouter.");
 }
 
 if (!INTERNAL_API_KEY) {
@@ -76,8 +77,11 @@ if (AGENT_MODE === "live") {
   if (AI_PROVIDER === "groq" && !GROQ_API_KEY) {
     throw new Error("GROQ_API_KEY wajib tersedia saat AI_PROVIDER=groq.");
   }
-  if (AI_PROVIDER === "auto" && !GEMINI_API_KEY && !GROQ_API_KEY) {
-    throw new Error("Minimal salah satu dari GEMINI_API_KEY atau GROQ_API_KEY wajib tersedia pada mode live.");
+  if (AI_PROVIDER === "openrouter" && !OPENROUTER_API_KEY) {
+    throw new Error("OPENROUTER_API_KEY wajib tersedia saat AI_PROVIDER=openrouter.");
+  }
+  if (AI_PROVIDER === "auto" && !GEMINI_API_KEY && !GROQ_API_KEY && !OPENROUTER_API_KEY) {
+    throw new Error("Minimal salah satu dari GEMINI_API_KEY, GROQ_API_KEY, atau OPENROUTER_API_KEY wajib tersedia pada mode live.");
   }
 }
 
@@ -88,6 +92,11 @@ const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
 const GROQ_MODEL = process.env.GROQ_MODEL || "qwen/qwen3.8-27b";
 const GROQ_VISION_MODEL = process.env.GROQ_VISION_MODEL || "qwen/qwen3.8-27b";
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "openrouter/free";
+const OPENROUTER_HEADERS = {
+  "HTTP-Referer": "https://github.com/RayenDahh/goTani",
+  "X-Title": "GoTani AI Agent"
+};
 
 function getTodayJakarta() {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -691,46 +700,90 @@ async function dispatchAgentTool(name, rawArgs, authorization, jejakTool, bahasa
 async function runWithProviderFallback({
   runGemini,
   runGroq,
+  runOpenRouter,
   jejakTool,
   bahasa,
   groqModelLabel,
+  openRouterModelLabel = OPENROUTER_MODEL,
   preserveLeadingTools = 0
 }) {
-  const preferGroqOnly = AI_PROVIDER === "groq" || (!ai && Boolean(GROQ_API_KEY));
-  if (preferGroqOnly) {
+  if (AI_PROVIDER === "groq") {
     return { result: await runGroq(), providerUsed: "groq" };
   }
+  if (AI_PROVIDER === "openrouter") {
+    return { result: await runOpenRouter(), providerUsed: "openrouter" };
+  }
+  if (AI_PROVIDER === "gemini") {
+    return { result: await runGemini(), providerUsed: "gemini" };
+  }
 
-  const canFallback = AI_PROVIDER !== "gemini" && Boolean(GROQ_API_KEY);
-  const geminiBudgetMs = canFallback ? 26_000 : 52_000;
+  // Mode "auto": Gemini -> Groq -> OpenRouter Free
+  const tiers = [];
+  if (ai) tiers.push("gemini");
+  if (GROQ_API_KEY) tiers.push("groq");
+  if (OPENROUTER_API_KEY) tiers.push("openrouter");
 
-  try {
-    const result = await withTimeout(runGemini(), geminiBudgetMs, "Gemini");
-    return { result, providerUsed: "gemini" };
-  } catch (geminiError) {
-    if (!canFallback) {
-      throw geminiError;
+  let lastError;
+  for (let idx = 0; idx < tiers.length; idx += 1) {
+    const tier = tiers[idx];
+    const hasMoreTiers = idx < tiers.length - 1;
+
+    try {
+      if (tier === "gemini") {
+        const budgetMs = hasMoreTiers ? 22_000 : 52_000;
+        const result = await withTimeout(runGemini(), budgetMs, "Gemini");
+        return { result, providerUsed: "gemini" };
+      }
+
+      if (tier === "groq") {
+        if (idx > 0) {
+          jejakTool.length = Math.min(preserveLeadingTools, jejakTool.length);
+          jejakTool.push({
+            tool: "provider_fallback",
+            label: bahasa === "en" ? "Auto-Fallback to Groq" : "Auto-Fallback ke Groq",
+            status: "fallback",
+            durasi_ms: 1,
+            ringkasan:
+              bahasa === "en"
+                ? `Primary Gemini unavailable — automatically switched to Groq (${groqModelLabel})`
+                : `Gemini sedang sibuk — dialihkan otomatis ke Groq (${groqModelLabel})`,
+            sumber: "Resilient Multi-LLM Router"
+          });
+        }
+        const result = await runGroq();
+        return { result, providerUsed: "groq" };
+      }
+
+      if (tier === "openrouter") {
+        if (idx > 0) {
+          jejakTool.length = Math.min(preserveLeadingTools, jejakTool.length);
+          jejakTool.push({
+            tool: "provider_fallback",
+            label: bahasa === "en" ? "Auto-Fallback to OpenRouter" : "Auto-Fallback ke OpenRouter Free",
+            status: "fallback",
+            durasi_ms: 1,
+            ringkasan:
+              bahasa === "en"
+                ? `Gemini & Groq unavailable — automatically switched to OpenRouter (${openRouterModelLabel})`
+                : `Gemini & Groq sedang sibuk — dialihkan otomatis ke OpenRouter (${openRouterModelLabel})`,
+            sumber: "Resilient Multi-LLM Router"
+          });
+        }
+        const result = await runOpenRouter();
+        return { result, providerUsed: "openrouter" };
+      }
+    } catch (err) {
+      lastError = err;
+      if (hasMoreTiers) {
+        const nextTier = tiers[idx + 1];
+        console.warn(
+          `[AI Agent] ${tier.toUpperCase()} gagal (${err?.message || "Unknown"}), otomatis fallback ke ${nextTier.toUpperCase()}...`
+        );
+      }
     }
-
-    console.warn(
-      `[AI Agent] Gemini gagal (${geminiError?.message || "Unknown"}), otomatis fallback ke Groq (${groqModelLabel})...`
-    );
-
-    jejakTool.length = Math.min(preserveLeadingTools, jejakTool.length);
-    jejakTool.push({
-      tool: "provider_fallback",
-      label: bahasa === "en" ? "Auto-Fallback to Groq" : "Auto-Fallback ke Groq",
-      status: "fallback",
-      durasi_ms: 1,
-      ringkasan:
-        bahasa === "en"
-          ? `Primary Gemini unavailable — automatically switched to Groq (${groqModelLabel})`
-          : `Gemini sedang sibuk — dialihkan otomatis ke Groq (${groqModelLabel})`,
-      sumber: "Resilient Multi-LLM Router"
-    });
-
-    return { result: await runGroq(), providerUsed: "groq" };
   }
+
+  throw lastError || new Error("Semua provider AI tidak tersedia.");
 }
 
 // ==========================================
@@ -969,15 +1022,7 @@ ATURAN WAJIB:
       return safeParseJsonObject(finalResponse.text, "Gemini diagnosa");
     };
 
-    const runDiagnosaGroq = async () => {
-      return runGroqAgentLoop({
-        apiKey: GROQ_API_KEY,
-        model: GROQ_VISION_MODEL,
-        prompt: promptSistem,
-        imageDataUrl,
-        executeTool: (name, args) =>
-          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
-        finalJsonInstruction: `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
+    const diagnosaJsonInstruction = `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
 {
   "hasil_deteksi": {
     "nama_opt": "string",
@@ -1007,20 +1052,46 @@ ATURAN WAJIB:
     "prioritas": "rendah|sedang|tinggi"
   }
 }
-Jika cuaca tidak tersedia, set analisis_cuaca menjadi null. Jangan pernah menyebut dosis pestisida kimia.`
+Jika cuaca tidak tersedia, set analisis_cuaca menjadi null. Jangan pernah menyebut dosis pestisida kimia.`;
+
+    const runDiagnosaGroq = async () => {
+      return runGroqAgentLoop({
+        apiKey: GROQ_API_KEY,
+        model: GROQ_VISION_MODEL,
+        prompt: promptSistem,
+        imageDataUrl,
+        executeTool: (name, args) =>
+          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
+        finalJsonInstruction: diagnosaJsonInstruction
+      });
+    };
+
+    const runDiagnosaOpenRouter = async () => {
+      return runGroqAgentLoop({
+        apiUrl: OPENROUTER_API_URL,
+        apiKey: OPENROUTER_API_KEY,
+        extraHeaders: OPENROUTER_HEADERS,
+        providerLabel: "OpenRouter",
+        model: OPENROUTER_MODEL,
+        prompt: promptSistem,
+        imageDataUrl,
+        executeTool: (name, args) =>
+          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
+        finalJsonInstruction: diagnosaJsonInstruction
       });
     };
 
     const { result: parsedData, providerUsed } = await runWithProviderFallback({
       runGemini: runDiagnosaGemini,
       runGroq: runDiagnosaGroq,
+      runOpenRouter: runDiagnosaOpenRouter,
       jejakTool,
       bahasa,
       groqModelLabel: GROQ_VISION_MODEL
     });
 
     const visionDurationMs = Date.now() - startVision;
-    const detectedName = parsedData?.hasil_deteksi?.nama_opt || "Tanaman Padi";
+    const detectedName = parsedData?.hasil_deteksi?.nama_opt || "Tanaman";
     const detectedConf =
       typeof parsedData?.hasil_deteksi?.tingkat_keyakinan === "number"
         ? Math.round(parsedData.hasil_deteksi.tingkat_keyakinan * 100)
@@ -1036,7 +1107,9 @@ Jika cuaca tidak tersedia, set analisis_cuaca menjadi null. Jangan pernah menyeb
         : detectedName,
       sumber: providerUsed === "groq"
         ? `Groq Vision (${GROQ_VISION_MODEL})`
-        : `Gemini Vision (${MODEL_NAME})`
+        : providerUsed === "openrouter"
+          ? `OpenRouter Vision (${OPENROUTER_MODEL})`
+          : `Gemini Vision (${MODEL_NAME})`
     });
 
     return res.json({
@@ -1277,16 +1350,7 @@ ATURAN WAJIB:
       return safeParseJsonObject(finalChat.text, "Gemini chat");
     };
 
-    const groqChatModel = chatImageDataUrl ? GROQ_VISION_MODEL : GROQ_MODEL;
-    const runChatGroq = async () => {
-      return runGroqAgentLoop({
-        apiKey: GROQ_API_KEY,
-        model: groqChatModel,
-        prompt: promptChat,
-        imageDataUrl: chatImageDataUrl,
-        executeTool: (name, args) =>
-          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
-        finalJsonInstruction: `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
+    const chatJsonInstruction = `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
 {
   "balasan": {
     "teks": "jawaban praktis dan ramah untuk petani",
@@ -1306,13 +1370,40 @@ ATURAN WAJIB:
     ]
   }
 }
-Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (UUID dari ambil_jadwal_lahan), tanggal_lama, tanggal_baru, aktivitas, prioritas, alasan. Jika tidak perlu perubahan jadwal, isi "aksi_disarankan": []. Jangan pernah menyebut dosis pestisida kimia.`
+Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (UUID dari ambil_jadwal_lahan), tanggal_lama, tanggal_baru, aktivitas, prioritas, alasan. Jika tidak perlu perubahan jadwal, isi "aksi_disarankan": []. Jangan pernah menyebut dosis pestisida kimia.`;
+
+    const groqChatModel = chatImageDataUrl ? GROQ_VISION_MODEL : GROQ_MODEL;
+    const runChatGroq = async () => {
+      return runGroqAgentLoop({
+        apiKey: GROQ_API_KEY,
+        model: groqChatModel,
+        prompt: promptChat,
+        imageDataUrl: chatImageDataUrl,
+        executeTool: (name, args) =>
+          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
+        finalJsonInstruction: chatJsonInstruction
+      });
+    };
+
+    const runChatOpenRouter = async () => {
+      return runGroqAgentLoop({
+        apiUrl: OPENROUTER_API_URL,
+        apiKey: OPENROUTER_API_KEY,
+        extraHeaders: OPENROUTER_HEADERS,
+        providerLabel: "OpenRouter",
+        model: OPENROUTER_MODEL,
+        prompt: promptChat,
+        imageDataUrl: chatImageDataUrl,
+        executeTool: (name, args) =>
+          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
+        finalJsonInstruction: chatJsonInstruction
       });
     };
 
     const { result: parsedChat, providerUsed } = await runWithProviderFallback({
       runGemini: runChatGemini,
       runGroq: runChatGroq,
+      runOpenRouter: runChatOpenRouter,
       jejakTool,
       bahasa,
       groqModelLabel: groqChatModel,
@@ -1323,7 +1414,9 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
       jejakTool[0].sumber =
         providerUsed === "groq"
           ? `Groq Vision (${GROQ_VISION_MODEL})`
-          : `Gemini Vision (${MODEL_NAME})`;
+          : providerUsed === "openrouter"
+            ? `OpenRouter Vision (${OPENROUTER_MODEL})`
+            : `Gemini Vision (${MODEL_NAME})`;
     }
 
     if (jejakTool.length === 0) {
@@ -1334,9 +1427,14 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
         durasi_ms: Date.now() - chatStartedAt,
         ringkasan:
           bahasa === "en"
-            ? `Evaluated ${konteks_lahan.varietas || "rice"} (${konteks_lahan.fase_tanam || "-"}) context — answered directly without external tool calls`
-            : `Mengevaluasi konteks ${konteks_lahan.varietas || "padi"} (${konteks_lahan.fase_tanam || "-"}) — dijawab langsung tanpa panggilan tool eksternal`,
-        sumber: providerUsed === "groq" ? `Groq (${groqChatModel})` : `Gemini (${MODEL_NAME})`
+            ? `Evaluated ${konteks_lahan.varietas || "crop"} (${konteks_lahan.fase_tanam || "-"}) context — answered directly without external tool calls`
+            : `Mengevaluasi konteks ${konteks_lahan.varietas || "tanaman"} (${konteks_lahan.fase_tanam || "-"}) — dijawab langsung tanpa panggilan tool eksternal`,
+        sumber:
+          providerUsed === "groq"
+            ? `Groq (${groqChatModel})`
+            : providerUsed === "openrouter"
+              ? `OpenRouter (${OPENROUTER_MODEL})`
+              : `Gemini (${MODEL_NAME})`
       });
     }
 
@@ -1370,7 +1468,9 @@ app.get("/health", (req, res) => {
     geminiConfigured: Boolean(GEMINI_API_KEY),
     groqFallbackEnabled: Boolean(GROQ_API_KEY),
     groqModel: GROQ_MODEL,
-    groqVisionModel: GROQ_VISION_MODEL
+    groqVisionModel: GROQ_VISION_MODEL,
+    openrouterFallbackEnabled: Boolean(OPENROUTER_API_KEY),
+    openrouterModel: OPENROUTER_MODEL
   });
 });
 
@@ -1549,15 +1649,7 @@ ATURAN PERENCANAAN:
       return safeParseJsonObject(finalPlan.text, "Gemini optimasi");
     };
 
-    const runOptimasiGroq = async () => {
-      return runGroqAgentLoop({
-        apiKey: GROQ_API_KEY,
-        model: GROQ_MODEL,
-        prompt: promptOptimasi,
-        maxIterations: 4,
-        executeTool: (name, args) =>
-          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
-        finalJsonInstruction: `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
+    const optimasiJsonInstruction = `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
 {
   "ringkasan": "ringkasan kondisi cuaca BMKG & audit jadwal",
   "konflik_terdeteksi": ["konflik 1"],
@@ -1574,13 +1666,39 @@ ATURAN PERENCANAAN:
     }
   ]
 }
-Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (UUID dari ambil_jadwal_lahan), tanggal_lama, tanggal_baru (>= ${today}), aktivitas, prioritas, alasan. Pastikan semua tanggal berformat YYYY-MM-DD dan >= ${today}.`
+Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (UUID dari ambil_jadwal_lahan), tanggal_lama, tanggal_baru (>= ${today}), aktivitas, prioritas, alasan. Pastikan semua tanggal berformat YYYY-MM-DD dan >= ${today}.`;
+
+    const runOptimasiGroq = async () => {
+      return runGroqAgentLoop({
+        apiKey: GROQ_API_KEY,
+        model: GROQ_MODEL,
+        prompt: promptOptimasi,
+        maxIterations: 4,
+        executeTool: (name, args) =>
+          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
+        finalJsonInstruction: optimasiJsonInstruction
+      });
+    };
+
+    const runOptimasiOpenRouter = async () => {
+      return runGroqAgentLoop({
+        apiUrl: OPENROUTER_API_URL,
+        apiKey: OPENROUTER_API_KEY,
+        extraHeaders: OPENROUTER_HEADERS,
+        providerLabel: "OpenRouter",
+        model: OPENROUTER_MODEL,
+        prompt: promptOptimasi,
+        maxIterations: 4,
+        executeTool: (name, args) =>
+          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
+        finalJsonInstruction: optimasiJsonInstruction
       });
     };
 
     const { result: parsed, providerUsed } = await runWithProviderFallback({
       runGemini: runOptimasiGemini,
       runGroq: runOptimasiGroq,
+      runOpenRouter: runOptimasiOpenRouter,
       jejakTool,
       bahasa,
       groqModelLabel: GROQ_MODEL
@@ -1593,7 +1711,12 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
         status: "ok",
         durasi_ms: Date.now() - startedAt,
         ringkasan: "Evaluasi jadwal & kondisi lahan selesai",
-        sumber: providerUsed === "groq" ? `Groq (${GROQ_MODEL})` : `Gemini (${MODEL_NAME})`
+        sumber:
+          providerUsed === "groq"
+            ? `Groq (${GROQ_MODEL})`
+            : providerUsed === "openrouter"
+              ? `OpenRouter (${OPENROUTER_MODEL})`
+              : `Gemini (${MODEL_NAME})`
       });
     }
 

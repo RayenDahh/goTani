@@ -1,4 +1,6 @@
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
+export const OPENROUTER_API_URL =
+  "https://openrouter.ai/api/v1/chat/completions";
 
 export const GROQ_TOOLS = [
   {
@@ -143,12 +145,20 @@ function extractJsonObject(rawText) {
   return parsed;
 }
 
-async function callGroqApi({ apiKey, body, timeoutMs = 20_000 }) {
-  const res = await fetch(GROQ_API_URL, {
+async function callOpenAICompatApi({
+  apiUrl = GROQ_API_URL,
+  apiKey,
+  extraHeaders = {},
+  providerLabel = "Groq",
+  body,
+  timeoutMs = 20_000,
+}) {
+  const res = await fetch(apiUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
+      ...extraHeaders,
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
@@ -157,7 +167,7 @@ async function callGroqApi({ apiKey, body, timeoutMs = 20_000 }) {
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
     const err = new Error(
-      `Groq HTTP ${res.status}: ${errText.slice(0, 260) || res.statusText}`
+      `${providerLabel} HTTP ${res.status}: ${errText.slice(0, 260) || res.statusText}`
     );
     err.httpStatus = res.status;
     err.rawBody = errText;
@@ -168,17 +178,21 @@ async function callGroqApi({ apiKey, body, timeoutMs = 20_000 }) {
 }
 
 /**
- * Menjalankan loop tool-calling + final JSON structured output pada Groq API.
- * Mendukung teks maupun gambar (Groq Vision via imageDataUrl).
+ * Menjalankan loop tool-calling + final JSON structured output pada endpoint OpenAI-compatible
+ * (Groq maupun OpenRouter). Mendukung teks maupun gambar (Vision via imageDataUrl).
  */
 export async function runGroqAgentLoop({
+  apiUrl = GROQ_API_URL,
   apiKey,
+  extraHeaders = {},
+  providerLabel = "Groq",
   model,
   prompt,
   imageDataUrl = null,
   finalJsonInstruction,
   executeTool,
   maxIterations = 3,
+  timeoutMs = 18_000,
 }) {
   const initialUserContent = imageDataUrl
     ? [
@@ -194,12 +208,15 @@ export async function runGroqAgentLoop({
     },
   ];
 
-  // Fase 1: Multi-step Tool Calling Loop (tahan terhadap error sintaks tool_use_failed)
+  // Fase 1: Multi-step Tool Calling Loop (tahan terhadap error sintaks tool_use_failed / unsupported tools)
   for (let i = 0; i < maxIterations; i += 1) {
     let data;
     try {
-      data = await callGroqApi({
+      data = await callOpenAICompatApi({
+        apiUrl,
         apiKey,
+        extraHeaders,
+        providerLabel,
         body: {
           model,
           messages,
@@ -207,16 +224,18 @@ export async function runGroqAgentLoop({
           tool_choice: "auto",
           temperature: 0.2,
         },
-        timeoutMs: 20_000,
+        timeoutMs,
       });
     } catch (toolError) {
       const bodyStr = String(toolError?.rawBody || toolError?.message || "");
       if (
-        toolError?.httpStatus === 400 &&
-        bodyStr.includes("tool_use_failed")
+        toolError?.httpStatus === 400 ||
+        toolError?.httpStatus === 404 ||
+        bodyStr.includes("tool_use_failed") ||
+        bodyStr.toLowerCase().includes("tool")
       ) {
         console.warn(
-          "[Groq] tool_use_failed pada iterasi tool calling — lanjut langsung ke sintesis JSON."
+          `[${providerLabel}] Tool calling dilewati (${toolError?.httpStatus || "err"}) — lanjut langsung ke sintesis JSON.`
         );
         break;
       }
@@ -269,22 +288,45 @@ export async function runGroqAgentLoop({
     }
   }
 
-  // Fase 2: Final Structured JSON Output (tanpa tools agar model pasti mengembalikan JSON murni)
+  // Fase 2: Final Structured JSON Output (otomatis retry tanpa response_format jika model free tidak mendukungnya)
   messages.push({
     role: "user",
     content: finalJsonInstruction,
   });
 
-  const finalData = await callGroqApi({
-    apiKey,
-    body: {
-      model,
-      messages,
-      response_format: { type: "json_object" },
-      temperature: 0.2,
-    },
-    timeoutMs: 20_000,
-  });
+  let finalData;
+  try {
+    finalData = await callOpenAICompatApi({
+      apiUrl,
+      apiKey,
+      extraHeaders,
+      providerLabel,
+      body: {
+        model,
+        messages,
+        response_format: { type: "json_object" },
+        temperature: 0.2,
+      },
+      timeoutMs,
+    });
+  } catch (jsonModeErr) {
+    if (jsonModeErr?.httpStatus === 400) {
+      finalData = await callOpenAICompatApi({
+        apiUrl,
+        apiKey,
+        extraHeaders,
+        providerLabel,
+        body: {
+          model,
+          messages,
+          temperature: 0.2,
+        },
+        timeoutMs,
+      });
+    } else {
+      throw jsonModeErr;
+    }
+  }
 
   const rawContent = finalData?.choices?.[0]?.message?.content;
   return extractJsonObject(rawContent);
