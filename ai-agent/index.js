@@ -834,10 +834,10 @@ app.post("/agent/diagnosa", requireAgentAccess, async (req, res) => {
         ? "ALL output text fields (nama_opt, kondisi, dampak_ke_tanaman, rekomendasi_pht, judul_tugas, pesan_foto_ulang, alasan_rujukan) MUST be written in natural English."
         : "SELURUH teks output (nama_opt, kondisi, dampak_ke_tanaman, rekomendasi_pht, judul_tugas, pesan_foto_ulang, alasan_rujukan) WAJIB ditulis dalam Bahasa Indonesia yang jelas dan mudah dipahami petani.";
 
-    const promptSistem = `Kamu adalah pakar agronomi dan Pengendalian Hama Terpadu (PHT) tanaman padi.
-Tugasmu mendiagnosa penyakit/hama dari foto tanaman padi petani berdasarkan konteks lahan:
+    const promptSistem = `Kamu adalah pakar agronomi dan Pengendalian Hama Terpadu (PHT) tanaman pertanian & hortikultura Indonesia (padi, cabai, kol/kubis, bawang, ubi jalar, tomat, jagung, dan tanaman budidaya lainnya).
+Tugasmu mendiagnosa penyakit/hama dari foto tanaman petani berdasarkan konteks lahan:
 - Bahasa Output: ${bahasa} (${instruksiBahasa})
-- Komoditas: ${konteks_lahan.komoditas || "padi"}
+- Komoditas lahan terdaftar: ${konteks_lahan.komoditas || "padi"}
 - Varietas: ${konteks_lahan.varietas || "-"}
 - Fase tanam: ${konteks_lahan.fase_tanam || "vegetatif"}
 - Usia HST: ${konteks_lahan.usia_hst ?? "-"}
@@ -846,12 +846,16 @@ Tugasmu mendiagnosa penyakit/hama dari foto tanaman padi petani berdasarkan kont
 - Catatan petani: "${catatan_petani}"
 
 ATURAN WAJIB:
-1. Panggil tool 'cek_cuaca' untuk kode_adm4 lahan tersebut, lalu panggil 'cari_pengetahuan' sesuai opt_id hasil deteksi.
+1. Panggil tool 'cek_cuaca' untuk kode_adm4 lahan tersebut, lalu panggil 'cari_pengetahuan' dengan query yang relevan terhadap penyakit/hama yang kamu deteksi.
 2. Jika hasil tool 'cek_cuaca' memiliki tersedia = false, jangan mengarang kondisi, suhu, kelembapan, atau curah hujan. Tetapkan analisis_cuaca = null dan tetap lanjutkan diagnosa tanaman.
 3. Jika nilai curah_hujan_mm dari BMKG bernilai null, pertahankan null. Jangan menebak atau menggantinya dengan nol.
-4. JANGAN PERNAH memberikan dosis pestisida atau takaran bahan kimia. Fokus pada tindakan budidaya/PHT aman.
-5. Jika foto buram/bukan tanaman padi/tidak jelas, set perlu_foto_ulang = true dan opt_id = "tidak_dikenali".
-6. Jika keyakinan rendah (< 0.65) atau gejala berat, set rujuk_penyuluh = true.`;
+4. JANGAN PERNAH memberikan dosis pestisida atau takaran bahan kimia. Fokus pada tindakan budidaya/PHT aman (sanitasi, pemangkasan bagian busuk, drainase, agens hayati, rotasi tanaman).
+5. DUKUNGAN MULTI-TANAMAN: JANGAN menolak foto hanya karena bukan tanaman padi! Kenali jenis tanaman dan penyakit/hamanya dari foto (mis. Busuk Hitam Kubis/Kol, Busuk Lunak Kol, Antraknosa/Patek Cabai, Bercak Ungu Bawang, Blas Padi, Hawar Daun Bakteri, dll.). Hanya set perlu_foto_ulang = true jika foto terlalu buram/gelap atau BUKAN tanaman sama sekali (mis. layar komputer, benda mati, wajah).
+6. Pengisian 'opt_id' dan 'nama_opt':
+   - Jika tanaman sehat (baik padi maupun non-padi): set opt_id = "sehat", kategori = "sehat", perlu_foto_ulang = false.
+   - Jika penyakit/hama padi yang cocok dengan enum ("blast", "hawar_daun_bakteri", "bercak_coklat", "tungro", "wereng_coklat", "penggerek_batang", "keong_mas"): gunakan opt_id tersebut.
+   - Jika penyakit/hama tanaman selain padi (mis. kol/kubis, cabai, bawang, ubi jalar, dll.): tulis nama penyakit/hama + nama tanamannya secara spesifik di 'nama_opt' (contoh: "Busuk Hitam Kubis / Kol (Black Rot)"), isi 'kategori' sesuai patogen/hamanya ("penyakit_jamur", "penyakit_bakteri", "penyakit_virus", atau "hama"), set opt_id = "tidak_dikenali", set perlu_foto_ulang = false, dan isi tingkat_keyakinan asli (mis. 0.78–0.92) beserta rekomendasi_pht yang spesifik untuk tanaman tersebut!
+7. Jika keyakinan rendah (< 0.65) atau gejala berat, set rujuk_penyuluh = true.`;
 
     const runDiagnosaGemini = async () => {
       let contents = [
@@ -1141,7 +1145,7 @@ app.post("/agent/chat", requireAgentAccess, async (req, res) => {
         ? "Respond in natural, friendly English."
         : "Jawab dalam Bahasa Indonesia yang ramah, ringkas, dan praktis.";
 
-    const promptChat = `Kamu adalah Asisten Digital GoTani yang membantu petani padi.
+    const promptChat = `Kamu adalah Asisten Digital GoTani yang membantu petani Indonesia (padi, cabai, kol/kubis, bawang, ubi jalar, dan tanaman budidaya lainnya).
 Instruksi Bahasa: ${instruksiBahasa}
 Konteks lahan petani saat ini:
 - Lahan ID: ${konteks_lahan.lahan_id || "-"}
@@ -1428,7 +1432,7 @@ app.post("/agent/optimasi-jadwal", requireAgentAccess, async (req, res) => {
       });
     }
 
-    const promptOptimasi = `Kamu adalah Agen AI Proaktif Optimasi Jadwal GoTani untuk budidaya padi.
+    const promptOptimasi = `Kamu adalah Agen AI Proaktif Optimasi Jadwal GoTani untuk budidaya tanaman pertanian (padi, cabai, kol/kubis, bawang, ubi jalar, dll.).
 Tugasmu: melakukan audit otonom terhadap jadwal perawatan lahan petani berdasarkan cuaca BMKG 3 hari ke depan, riwayat lahan, dan pedoman PHT (RAG).
 
 Konteks lahan:

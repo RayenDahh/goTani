@@ -613,11 +613,14 @@ router.post(
                 );
             }
 
+            const normalizedOptId = isOneOf(OPT_IDS, detection.opt_id)
+                ? detection.opt_id
+                : "tidak_dikenali";
+
             if (
                 typeof detection.nama_opt !== "string" ||
                 !detection.nama_opt.trim() ||
                 detection.nama_opt.length > 150 ||
-                !isOneOf(OPT_IDS, detection.opt_id) ||
                 !isOneOf(KATEGORI, detection.kategori) ||
                 typeof detection.tingkat_keyakinan !== "number" ||
                 !Number.isFinite(detection.tingkat_keyakinan) ||
@@ -818,7 +821,7 @@ router.post(
                         usia_hst: usiaHst,
                         catatan_petani: catatanPetani,
                         nama_opt: detection.nama_opt.trim(),
-                        opt_id: detection.opt_id,
+                        opt_id: normalizedOptId,
                         kategori: detection.kategori,
                         tingkat_keyakinan: confidence,
                         status_keyakinan: statusKeyakinan,
@@ -855,7 +858,7 @@ router.post(
                     tanggal: getJakartaDate(savedDiagnosa.created_at),
                     hasil_deteksi: {
                         nama_opt: detection.nama_opt.trim(),
-                        opt_id: detection.opt_id,
+                        opt_id: normalizedOptId,
                         kategori: detection.kategori,
                         tingkat_keyakinan: confidence,
                         status_keyakinan: statusKeyakinan,

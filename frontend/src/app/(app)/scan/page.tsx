@@ -568,7 +568,7 @@ export default function ScanPage() {
               </div>
             ) : cameraStatus === "active" ? (
               <div className="rounded-xl border border-[#4ADE80]/50 bg-[#0E2316]/65 px-3 py-1.5 text-[10px] font-semibold text-[#D8F3DF] backdrop-blur-sm">
-                Arahkan kamera ke daun padi
+                Arahkan kamera ke daun tanaman
               </div>
             ) : apiResult ? (
               <div className="rounded-xl border border-[#4ADE80]/70 bg-[#143D22]/85 px-3 py-1.5 text-[10px] font-semibold text-[#D8F3DF] backdrop-blur-sm">
@@ -595,7 +595,7 @@ export default function ScanPage() {
                     ? "Siap memotret & mendiagnosa daun"
                     : capturedBlob
                       ? "Foto siap dikirim ke AI"
-                      : "Ambil atau unggah foto daun padi"}
+                      : "Ambil atau unggah foto daun tanaman"}
             </span>
           </div>
 
@@ -661,7 +661,7 @@ export default function ScanPage() {
             <div className="flex items-center justify-between gap-2">
               <p className="flex items-center gap-1 text-[10.5px] font-semibold text-[#1E6B38] uppercase">
                 <Sparkles className="size-3 text-[#1E6B38]" />
-                <span>Diagnosa Penyakit &amp; Hama Padi (AI Vision)</span>
+                <span>Diagnosa Penyakit &amp; Hama Tanaman (AI Vision)</span>
               </p>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -943,12 +943,13 @@ export default function ScanPage() {
               </div>
               <div className="space-y-1">
                 <h2 className="text-[15px] font-bold text-[#162619]">
-                  Siap Mendiagnosa Tanaman Padi
+                  Siap Mendiagnosa Tanaman Anda
                 </h2>
                 <p className="max-w-sm text-[12px] leading-[18px] text-[#546658]">
-                  Potret langsung daun padi yang bergejala atau unggah foto dari
-                  galeri. Foto akan dianalisis oleh AI Vision bersama data cuaca
-                  BMKG Kabupaten Kuningan.
+                  Potret langsung daun tanaman (padi, cabai, kol, bawang, ubi
+                  jalar, dll.) yang bergejala atau unggah foto dari galeri. Foto
+                  akan dianalisis oleh AI Vision bersama data cuaca BMKG
+                  Kabupaten Kuningan.
                 </p>
               </div>
               <div className="flex flex-wrap justify-center gap-2 pt-1 text-[11px] font-medium text-[#1E6B38]">
