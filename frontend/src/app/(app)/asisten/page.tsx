@@ -896,13 +896,25 @@ function AsistenPageContent() {
     );
   };
 
-  const handleApproveAction = (turnId: string, action: ProposedAction) => {
+  const handleApproveAction = async (turnId: string, action: ProposedAction) => {
     if (action.status !== "pending") return;
 
     const targetDate = action.editedDate || action.tanggal;
 
     if (action.tipe === "ubah_jadwal" && action.jadwalId) {
-      rescheduleSchedule(action.jadwalId, targetDate, action.alasan);
+         const ok = await rescheduleSchedule(
+               action.jadwalId,
+               targetDate,
+               action.alasan
+             );
+             if (!ok) {
+               showToast(
+               "Gagal menggeser jadwal di server. Coba lagi sebentar.",
+               "info"
+             );
+      return;
+      }
+      
       recordAiAction(
         `Jadwal Digeser AI: ${action.scheduleTitle}`,
         "Jadwal Diubah (HITL)",
