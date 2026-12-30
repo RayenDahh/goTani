@@ -50,6 +50,15 @@ function formatForecastDate(isoDate: string): string {
   }).format(date);
 }
 
+function formatShortName(rawName?: string | null): string {
+  const parts = (rawName || "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "Farmer";
+  if (/^(pak|bu|bapak|ibu)$/i.test(parts[0]) && parts[1]) {
+    return parts[1];
+  }
+  return parts[0];
+}
+
 export default function BerandaPage() {
   const {
     farmer,
@@ -180,7 +189,7 @@ export default function BerandaPage() {
             </button>
           </div>
           <h1 className="mt-0.5 text-[20px] font-bold text-[#162619] lg:text-[24px]">
-            {t.hello}, {farmer.shortName}
+            {t.hello}, {formatShortName(farmer.name || farmer.shortName)}
           </h1>
         </div>
         <div className="flex items-center gap-2.5">
