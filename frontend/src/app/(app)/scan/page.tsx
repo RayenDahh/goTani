@@ -31,6 +31,7 @@ import {
 } from "@/api";
 import { useToast } from "@/components/ToastProvider";
 import { useGoTani } from "@/context/GoTaniContext";
+import { getJakartaTodayIso } from "@/lib/date";
 import { getUiText } from "@/lib/i18n";
 
 const SCAN_STAGES = [
@@ -56,6 +57,7 @@ export default function ScanPage() {
     activeLandId,
     apiMode,
     setActiveLandId,
+    refreshFromApi,
     addSchedule,
     recordAiAction,
     incrementScanCount,
@@ -292,6 +294,7 @@ export default function ScanPage() {
       setScanStageIdx(2);
       setApiResult(result);
       incrementScanCount();
+      void refreshFromApi();
 
       if (result.hasil_deteksi.perlu_foto_ulang) {
         showToast(
@@ -385,7 +388,7 @@ export default function ScanPage() {
     const judul =
       saran?.judul_tugas ?? `Penanganan ${apiResult.hasil_deteksi.nama_opt}`;
     const tanggal =
-      saran?.tanggal_disarankan ?? new Date().toISOString().slice(0, 10);
+      saran?.tanggal_disarankan ?? getJakartaTodayIso();
 
     addSchedule({
       lahanId: selectedLand.id,

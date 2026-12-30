@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ChevronDown, ChevronUp, Search } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/ToastProvider";
+import { useGoTani } from "@/context/GoTaniContext";
 
 const FAQS = [
   {
@@ -27,6 +28,8 @@ const FAQS = [
 
 export default function BantuanPage() {
   const { showToast } = useToast();
+  const { apiMode } = useGoTani();
+  const isLoggedIn = apiMode === "live";
   const [openIndex, setOpenIndex] = useState<number | null>(0);
   const [search, setSearch] = useState("");
 
@@ -38,7 +41,10 @@ export default function BantuanPage() {
 
   return (
     <div className="animate-fade-up mx-auto max-w-2xl space-y-5">
-      <PageHeader title="Pusat Bantuan" backHref="/profil" />
+      <PageHeader
+        title="Pusat Bantuan"
+        backHref={isLoggedIn ? "/profil" : "/login"}
+      />
 
       <section className="space-y-1.5 rounded-[20px] border border-[#C8E6D0] bg-[#E6F4EA] p-4 sm:p-5">
         <h2 className="text-[15px] font-bold text-[#143D22]">
@@ -110,10 +116,10 @@ export default function BantuanPage() {
         </h2>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <Link
-            href="/asisten"
+            href={isLoggedIn ? "/asisten" : "/login"}
             className="flex items-center justify-center rounded-[16px] bg-[#1E6B38] py-3.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#143D22]"
           >
-            Tanya Agen AI GoTani
+            {isLoggedIn ? "Tanya Agen AI GoTani" : "Masuk untuk Tanya Agen AI"}
           </Link>
           <button
             type="button"

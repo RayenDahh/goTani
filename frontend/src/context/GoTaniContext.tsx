@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { usePathname } from "next/navigation";
 import {
   archiveLahan,
   createJadwal,
@@ -544,6 +545,13 @@ interface GoTaniContextValue extends GoTaniState {
 const GoTaniContext = createContext<GoTaniContextValue | null>(null);
 
 export function GoTaniProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const isPublicAuthRoute =
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/register" ||
+    pathname === "/auth/callback" ||
+    pathname === "/bantuan";
   const [state, setState] = useState<GoTaniState>(INITIAL_STATE);
   const stateRef = useRef<GoTaniState>(state);
   stateRef.current = state;
@@ -895,9 +903,9 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || isPublicAuthRoute) return;
     void refreshFromApi();
-  }, [hydrated, refreshFromApi]);
+  }, [hydrated, isPublicAuthRoute, refreshFromApi]);
 
   // Sinkronkan perubahan sesi akun Supabase (cegah kebocoran state saat logout / ganti akun)
   useEffect(() => {
@@ -940,13 +948,13 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     };
   }, [hydrated, refreshFromApi, resetUserSessionState]);
 
-  // Minta izin lokasi browser sekali per sesi untuk mencocokkan cuaca BMKG Kuningan terdekat
+  // Minta izin lokasi browser sekali per sesi saat berada di halaman aplikasi (bukan halaman login/landing)
   useEffect(() => {
-    if (!hydrated || typeof window === "undefined") return;
+    if (!hydrated || isPublicAuthRoute || typeof window === "undefined") return;
     if (window.sessionStorage.getItem(GPS_PROMPTED_KEY)) return;
     window.sessionStorage.setItem(GPS_PROMPTED_KEY, "1");
     void detectLocationWeather();
-  }, [hydrated, detectLocationWeather]);
+  }, [hydrated, isPublicAuthRoute, detectLocationWeather]);
 
   useEffect(() => {
     if (typeof document !== "undefined") {

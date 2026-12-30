@@ -52,10 +52,10 @@ export default function OnboardingPage() {
             <BrandLogo variant="light" size="sm" />
           </div>
           <Link
-            href="/login"
+            href="/bantuan"
             className="rounded-full px-3 py-1.5 text-[13px] font-medium text-[#D8F3DF] transition-colors hover:bg-white/10 hover:text-white"
           >
-            Masuk
+            Bantuan
           </Link>
         </div>
 
@@ -126,16 +126,6 @@ export default function OnboardingPage() {
             >
               Masuk ke Akun GoTani
             </Link>
-
-            <div className="flex items-center justify-center gap-1 pt-1 text-[12px]">
-              <span className="text-[#546658]">Sudah punya akun?</span>
-              <Link
-                href="/login"
-                className="font-semibold text-[#1E6B38] hover:underline"
-              >
-                Masuk
-              </Link>
-            </div>
           </div>
         </div>
       </div>
