@@ -1469,11 +1469,11 @@ function AsistenPageContent() {
                                 : "border-[#C8E6D0] bg-white"
                             }`}
                           >
-                            <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                               <div className="min-w-0 flex-1 space-y-0.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span
-                                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase ${
+                                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase ${
                                       isReschedule
                                         ? "bg-[#FEF3C7] text-[#B45309]"
                                         : "bg-[#E6F4EA] text-[#1E6B38]"
