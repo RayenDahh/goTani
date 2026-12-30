@@ -1249,7 +1249,12 @@ ATURAN WAJIB:
 4. Jika relevan dengan riwayat sawah, panggil 'ambil_riwayat_lahan'. Jika pertanyaan berkaitan dengan jadwal yang sudah ada, reschedule, atau bentrok cuaca, panggil 'ambil_jadwal_lahan'.
 5. Jika menyarankan jadwal baru, tambahkan item bertipe 'buat_jadwal' pada 'aksi_disarankan'. Jika menyarankan memindahkan tanggal jadwal eksisting (yang punya jadwal_id dari 'ambil_jadwal_lahan'), tambahkan item bertipe 'ubah_jadwal' pada 'aksi_disarankan' dengan jadwal_id, tanggal_lama, tanggal_baru (YYYY-MM-DD), aktivitas, prioritas, dan alasan. Kamu boleh mengusulkan lebih dari 1 aksi jika memang diperlukan. Jika tidak perlu perubahan jadwal, kosongkan array 'aksi_disarankan' ([]).
 6. JANGAN PERNAH menyebut dosis pestisida/bahan kimia.
+<<<<<<< HEAD
 7. Untuk pertanyaan tentang penyakit, hama, pemupukan, fase tanam, atau budidaya padi Kuningan, panggil tool 'cari_pengetahuan' terlebih dahulu agar jawaban merujuk pada basis pengetahuan PHT (sebutkan sumber singkatnya jika relevan).`;
+=======
+7. Untuk pertanyaan tentang penyakit, hama, pemupukan, fase tanam, atau budidaya padi Kuningan, panggil tool 'cari_pengetahuan' terlebih dahulu agar jawaban merujuk pada basis pengetahuan PHT (sebutkan sumber singkatnya jika relevan).
+8. FORMAT JAWABAN WAJIB RAPI: Gunakan baris baru (\n\n) untuk memisahkan paragraf. Untuk daftar bernomor, tulis angka di dalam teks tebal seperti "**1. Judul**" (bukan list bernomor biasa) agar tidak ter-reset menjadi 1. 1. 1., lalu gunakan bullet (- ) di baris bawahnya untuk rincian. Jangan menggabungkan seluruh jawaban dalam satu paragraf panjang.`;
+>>>>>>> ce0347fee90dae0ace8c9d68fdedc4907b421eea
 
     const chatJsonInstruction = `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
 {
