@@ -264,16 +264,68 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
-function safeParseJsonObject(rawText, label = "LLM") {
+function safeParseJsonObject(rawText, label = "Model") {
   if (typeof rawText !== "string" || !rawText.trim()) {
     throw new Error(`${label} mengembalikan respons kosong.`);
   }
-  const parsed = JSON.parse(rawText);
+
+  const cleaned = rawText
+    .replace(/```(?:json)?\s*/gi, "")
+    .replace(/```/g, "")
+    .trim();
+
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    if (start === -1) {
+      throw new Error(`${label} tidak mengembalikan objek JSON.`);
+    }
+
+    let depth = 0;
+    let inString = false;
+    let escape = false;
+    let end = -1;
+
+    for (let i = start; i < cleaned.length; i++) {
+      const ch = cleaned[i];
+      if (inString) {
+        if (escape) {
+          escape = false;
+        } else if (ch === "\\") {
+          escape = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "{") {
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+
+    if (end === -1) {
+      throw new Error(`${label} mengembalikan objek JSON yang tidak lengkap.`);
+    }
+
+    parsed = JSON.parse(cleaned.slice(start, end + 1));
+  }
+
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error(`${label} tidak mengembalikan objek JSON yang valid.`);
   }
   return parsed;
 }
+
 
 async function eksekusiCekCuaca(rawArgs, authorization) {
   const safeArgs = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
