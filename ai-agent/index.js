@@ -3,7 +3,8 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { timingSafeEqual } from "node:crypto";
 import { GoogleGenAI, Type } from "@google/genai";
-import { OPENROUTER_API_URL, runGroqAgentLoop } from "./groqFallback.js";
+import { runGroqAgentLoop } from "./groqFallback.js";
+import { aiClient as abacusClient, AI_MODEL as ABACUS_MODEL } from "./abacusClient.js";
 
 dotenv.config();
 
@@ -12,13 +13,14 @@ const PORT = process.env.PORT || 5000;
 const BACKEND_INTERNAL_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:4000";
 const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY;
 const AGENT_MODE = process.env.AGENT_MODE || "mock"; // "mock" atau "live"
-const AI_PROVIDER = (process.env.AI_PROVIDER || "auto").trim().toLowerCase(); // "auto" | "gemini" | "groq" | "openrouter"
+const AI_PROVIDER = (process.env.AI_PROVIDER || "auto").trim().toLowerCase(); // "auto" | "gemini" | "groq" | "abacus"
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY?.trim() || "";
 const GROQ_API_KEY = process.env.GROQ_API_KEY?.trim() || "";
-const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY?.trim() || "";
+const ABACUS_API_KEY = process.env.ABACUS_API_KEY?.trim() || "";
 
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
+
 // ==========================================
 // AUTENTIKASI INTERNAL BACKEND
 // ==========================================
@@ -62,8 +64,8 @@ if (!["mock", "live"].includes(AGENT_MODE)) {
   throw new Error("AGENT_MODE harus bernilai mock atau live.");
 }
 
-if (!["auto", "gemini", "groq", "openrouter"].includes(AI_PROVIDER)) {
-  throw new Error("AI_PROVIDER harus bernilai auto, gemini, groq, atau openrouter.");
+if (!["auto", "gemini", "groq", "abacus"].includes(AI_PROVIDER)) {
+  throw new Error("AI_PROVIDER harus bernilai auto, gemini, groq, atau abacus.");
 }
 
 if (!INTERNAL_API_KEY) {
@@ -77,11 +79,11 @@ if (AGENT_MODE === "live") {
   if (AI_PROVIDER === "groq" && !GROQ_API_KEY) {
     throw new Error("GROQ_API_KEY wajib tersedia saat AI_PROVIDER=groq.");
   }
-  if (AI_PROVIDER === "openrouter" && !OPENROUTER_API_KEY) {
-    throw new Error("OPENROUTER_API_KEY wajib tersedia saat AI_PROVIDER=openrouter.");
+  if (AI_PROVIDER === "abacus" && !ABACUS_API_KEY) {
+    throw new Error("ABACUS_API_KEY wajib tersedia saat AI_PROVIDER=abacus.");
   }
-  if (AI_PROVIDER === "auto" && !GEMINI_API_KEY && !GROQ_API_KEY && !OPENROUTER_API_KEY) {
-    throw new Error("Minimal salah satu dari GEMINI_API_KEY, GROQ_API_KEY, atau OPENROUTER_API_KEY wajib tersedia pada mode live.");
+  if (AI_PROVIDER === "auto" && !GEMINI_API_KEY && !GROQ_API_KEY && !ABACUS_API_KEY) {
+    throw new Error("Minimal salah satu dari GEMINI_API_KEY, GROQ_API_KEY, atau ABACUS_API_KEY wajib tersedia pada mode live.");
   }
 }
 
@@ -92,11 +94,6 @@ const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
 const GROQ_MODEL = process.env.GROQ_MODEL || "qwen/qwen3.8-27b";
 const GROQ_VISION_MODEL = process.env.GROQ_VISION_MODEL || "qwen/qwen3.8-27b";
-const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "openrouter/free";
-const OPENROUTER_HEADERS = {
-  "HTTP-Referer": "https://github.com/RayenDahh/goTani",
-  "X-Title": "GoTani AI Agent"
-};
 
 function getTodayJakarta() {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -333,7 +330,7 @@ async function eksekusiCekCuaca(rawArgs, authorization) {
 }
 
 async function embedQueryText(queryText) {
-  if (AI_PROVIDER === "groq" || !ai || !queryText || !queryText.trim()) return null;
+  if (AI_PROVIDER === "groq" || AI_PROVIDER === "abacus" || !ai || !queryText || !queryText.trim()) return null;
   try {
     const res = await withTimeout(
       ai.models.embedContent({
@@ -697,93 +694,113 @@ async function dispatchAgentTool(name, rawArgs, authorization, jejakTool, bahasa
   return output;
 }
 
+// Helper pemanggilan Abacus.AI (RouteLLM custom_gotani) dengan output JSON
+async function runAbacusJson({ prompt, finalJsonInstruction, imageDataUrl = null }) {
+  const userContent = [{ type: "text", text: `${prompt}\n\n${finalJsonInstruction}` }];
+  if (imageDataUrl) {
+    userContent.push({
+      type: "image_url",
+      image_url: { url: imageDataUrl }
+    });
+  }
+
+  const response = await abacusClient.chat.completions.create({
+    model: ABACUS_MODEL,
+    messages: [{ role: "user", content: userContent }],
+    response_format: { type: "json_object" }
+  });
+
+  const rawText = response.choices?.[0]?.message?.content || "";
+  return safeParseJsonObject(rawText, "Abacus.AI");
+}
+
+// Multi-LLM Fallback: 1. Gemini -> 2. Groq -> 3. Abacus.AI (custom_gotani)
 async function runWithProviderFallback({
   runGemini,
   runGroq,
-  runOpenRouter,
+  runAbacus,
   jejakTool,
   bahasa,
   groqModelLabel,
-  openRouterModelLabel = OPENROUTER_MODEL,
   preserveLeadingTools = 0
 }) {
-  if (AI_PROVIDER === "groq") {
+  const canFallbackGroq = Boolean(GROQ_API_KEY);
+  const canFallbackAbacus = Boolean(ABACUS_API_KEY) && typeof runAbacus === "function";
+
+  // Jika user memaksa provider tertentu lewat .env
+  if (AI_PROVIDER === "abacus" && canFallbackAbacus) {
+    return { result: await runAbacus(), providerUsed: "abacus" };
+  }
+  if (AI_PROVIDER === "groq" && canFallbackGroq) {
     return { result: await runGroq(), providerUsed: "groq" };
   }
-  if (AI_PROVIDER === "openrouter") {
-    return { result: await runOpenRouter(), providerUsed: "openrouter" };
-  }
-  if (AI_PROVIDER === "gemini") {
-    return { result: await runGemini(), providerUsed: "gemini" };
-  }
 
-  // Mode "auto": Gemini -> Groq -> OpenRouter Free
-  const tiers = [];
-  if (ai) tiers.push("gemini");
-  if (GROQ_API_KEY) tiers.push("groq");
-  if (OPENROUTER_API_KEY) tiers.push("openrouter");
-
-  let lastError;
-  for (let idx = 0; idx < tiers.length; idx += 1) {
-    const tier = tiers[idx];
-    const hasMoreTiers = idx < tiers.length - 1;
-
+  // --- 1. COBA GEMINI ---
+  if (ai && AI_PROVIDER !== "groq" && AI_PROVIDER !== "abacus") {
+    const geminiBudgetMs = (canFallbackGroq || canFallbackAbacus) ? 26_000 : 52_000;
     try {
-      if (tier === "gemini") {
-        const budgetMs = hasMoreTiers ? 22_000 : 52_000;
-        const result = await withTimeout(runGemini(), budgetMs, "Gemini");
-        return { result, providerUsed: "gemini" };
+      const result = await withTimeout(runGemini(), geminiBudgetMs, "Gemini");
+      return { result, providerUsed: "gemini" };
+    } catch (geminiError) {
+      if (!canFallbackGroq && !canFallbackAbacus) {
+        throw geminiError;
       }
 
-      if (tier === "groq") {
-        if (idx > 0) {
-          jejakTool.length = Math.min(preserveLeadingTools, jejakTool.length);
-          jejakTool.push({
-            tool: "provider_fallback",
-            label: bahasa === "en" ? "Auto-Fallback to Groq" : "Auto-Fallback ke Groq",
-            status: "fallback",
-            durasi_ms: 1,
-            ringkasan:
-              bahasa === "en"
-                ? `Primary Gemini unavailable — automatically switched to Groq (${groqModelLabel})`
-                : `Gemini sedang sibuk — dialihkan otomatis ke Groq (${groqModelLabel})`,
-            sumber: "Resilient Multi-LLM Router"
-          });
-        }
-        const result = await runGroq();
-        return { result, providerUsed: "groq" };
-      }
+      console.warn(
+        `[AI Agent] Gemini gagal (${geminiError?.message || "Unknown"}), otomatis fallback...`
+      );
 
-      if (tier === "openrouter") {
-        if (idx > 0) {
-          jejakTool.length = Math.min(preserveLeadingTools, jejakTool.length);
-          jejakTool.push({
-            tool: "provider_fallback",
-            label: bahasa === "en" ? "Auto-Fallback to OpenRouter" : "Auto-Fallback ke OpenRouter Free",
-            status: "fallback",
-            durasi_ms: 1,
-            ringkasan:
-              bahasa === "en"
-                ? `Gemini & Groq unavailable — automatically switched to OpenRouter (${openRouterModelLabel})`
-                : `Gemini & Groq sedang sibuk — dialihkan otomatis ke OpenRouter (${openRouterModelLabel})`,
-            sumber: "Resilient Multi-LLM Router"
-          });
-        }
-        const result = await runOpenRouter();
-        return { result, providerUsed: "openrouter" };
-      }
-    } catch (err) {
-      lastError = err;
-      if (hasMoreTiers) {
-        const nextTier = tiers[idx + 1];
-        console.warn(
-          `[AI Agent] ${tier.toUpperCase()} gagal (${err?.message || "Unknown"}), otomatis fallback ke ${nextTier.toUpperCase()}...`
-        );
-      }
+      jejakTool.length = Math.min(preserveLeadingTools, jejakTool.length);
+      jejakTool.push({
+        tool: "provider_fallback",
+        label: bahasa === "en" ? "Auto-Fallback to Groq" : "Auto-Fallback ke Groq",
+        status: "fallback",
+        durasi_ms: 1,
+        ringkasan:
+          bahasa === "en"
+            ? `Primary Gemini unavailable — automatically switched to Groq (${groqModelLabel})`
+            : `Gemini sedang sibuk — dialihkan otomatis ke Groq (${groqModelLabel})`,
+        sumber: "Resilient Multi-LLM Router"
+      });
     }
   }
 
-  throw lastError || new Error("Semua provider AI tidak tersedia.");
+  // --- 2. COBA GROQ ---
+  if (canFallbackGroq && AI_PROVIDER !== "abacus") {
+    try {
+      const result = await runGroq();
+      return { result, providerUsed: "groq" };
+    } catch (groqError) {
+      if (!canFallbackAbacus) {
+        throw groqError;
+      }
+
+      console.warn(
+        `[AI Agent] Groq gagal (${groqError?.message || "Unknown"}), otomatis fallback ke Abacus.AI (${ABACUS_MODEL})...`
+      );
+
+      jejakTool.length = Math.min(preserveLeadingTools, jejakTool.length);
+      jejakTool.push({
+        tool: "provider_fallback",
+        label: bahasa === "en" ? "Auto-Fallback to Abacus.AI" : "Auto-Fallback ke Abacus.AI",
+        status: "fallback",
+        durasi_ms: 1,
+        ringkasan:
+          bahasa === "en"
+            ? `Gemini & Groq unavailable — automatically switched to Abacus.AI (${ABACUS_MODEL})`
+            : `Gemini & Groq sedang sibuk — dialihkan otomatis ke Abacus.AI (${ABACUS_MODEL})`,
+        sumber: "Resilient Multi-LLM Router"
+      });
+    }
+  }
+
+  // --- 3. COBA ABACUS.AI (CADANGAN TERAKHIR) ---
+  if (canFallbackAbacus) {
+    const result = await runAbacus();
+    return { result, providerUsed: "abacus" };
+  }
+
+  throw new Error("Tidak ada provider AI yang tersedia atau aktif.");
 }
 
 // ==========================================
@@ -905,10 +922,42 @@ ATURAN WAJIB:
 4. JANGAN PERNAH memberikan dosis pestisida atau takaran bahan kimia. Fokus pada tindakan budidaya/PHT aman (sanitasi, pemangkasan bagian busuk, drainase, agens hayati, rotasi tanaman).
 5. DUKUNGAN MULTI-TANAMAN: JANGAN menolak foto hanya karena bukan tanaman padi! Kenali jenis tanaman dan penyakit/hamanya dari foto (mis. Busuk Hitam Kubis/Kol, Busuk Lunak Kol, Antraknosa/Patek Cabai, Bercak Ungu Bawang, Blas Padi, Hawar Daun Bakteri, dll.). Hanya set perlu_foto_ulang = true jika foto terlalu buram/gelap atau BUKAN tanaman sama sekali (mis. layar komputer, benda mati, wajah).
 6. Pengisian 'opt_id' dan 'nama_opt':
-   - Jika tanaman sehat (baik padi maupun non-padi): set opt_id = "sehat", kategori = "sehat", perlu_foto_ulang = false.
-   - Jika penyakit/hama padi yang cocok dengan enum ("blast", "hawar_daun_bakteri", "bercak_coklat", "tungro", "wereng_coklat", "penggerek_batang", "keong_mas"): gunakan opt_id tersebut.
-   - Jika penyakit/hama tanaman selain padi (mis. kol/kubis, cabai, bawang, ubi jalar, dll.): tulis nama penyakit/hama + nama tanamannya secara spesifik di 'nama_opt' (contoh: "Busuk Hitam Kubis / Kol (Black Rot)"), isi 'kategori' sesuai patogen/hamanya ("penyakit_jamur", "penyakit_bakteri", "penyakit_virus", atau "hama"), set opt_id = "tidak_dikenali", set perlu_foto_ulang = false, dan isi tingkat_keyakinan asli (mis. 0.78–0.92) beserta rekomendasi_pht yang spesifik untuk tanaman tersebut!
+  - Jika tanaman sehat (baik padi maupun non-padi): set opt_id = "sehat", kategori = "sehat", perlu_foto_ulang = false.
+  - Jika penyakit/hama padi yang cocok dengan enum ("blast", "hawar_daun_bakteri", "bercak_coklat", "tungro", "wereng_coklat", "penggerek_batang", "keong_mas"): gunakan opt_id tersebut.
+  - Jika penyakit/hama tanaman selain padi (mis. kol/kubis, cabai, bawang, ubi jalar, dll.): tulis nama penyakit/hama + nama tanamannya secara spesifik di 'nama_opt' (contoh: "Busuk Hitam Kubis / Kol (Black Rot)"), isi 'kategori' sesuai patogen/hamanya ("penyakit_jamur", "penyakit_bakteri", "penyakit_virus", atau "hama"), set opt_id = "tidak_dikenali", set perlu_foto_ulang = false, dan isi tingkat_keyakinan asli (mis. 0.78–0.92) beserta rekomendasi_pht yang spesifik untuk tanaman tersebut!
 7. Jika keyakinan rendah (< 0.65) atau gejala berat, set rujuk_penyuluh = true.`;
+
+    const diagnosaJsonInstruction = `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
+{
+  "hasil_deteksi": {
+    "nama_opt": "string",
+    "opt_id": "sehat|blast|hawar_daun_bakteri|bercak_coklat|tungro|wereng_coklat|penggerek_batang|keong_mas|tidak_dikenali",
+    "kategori": "penyakit_jamur|penyakit_bakteri|penyakit_virus|hama|sehat|tidak_dikenali",
+    "tingkat_keyakinan": 0.0,
+    "status_keyakinan": "tinggi|sedang|rendah",
+    "perlu_foto_ulang": false,
+    "pesan_foto_ulang": null,
+    "rujuk_penyuluh": false,
+    "alasan_rujukan": null
+  },
+  "analisis_cuaca": {
+    "lokasi": "string",
+    "kondisi": "string",
+    "suhu_celcius": 28,
+    "kelembapan_persen": 80,
+    "curah_hujan_mm": null,
+    "sumber": "BMKG",
+    "diperbarui_pada": "ISO string",
+    "dampak_ke_tanaman": "string"
+  },
+  "rekomendasi_pht": ["langkah 1", "langkah 2"],
+  "saran_jadwal_baru": {
+    "judul_tugas": "string",
+    "tanggal_disarankan": "${getTodayJakarta()}",
+    "prioritas": "rendah|sedang|tinggi"
+  }
+}
+Jika cuaca tidak tersedia, set analisis_cuaca menjadi null. Jangan pernah menyebut dosis pestisida kimia.`;
 
     const runDiagnosaGemini = async () => {
       let contents = [
@@ -947,112 +996,80 @@ ATURAN WAJIB:
       }
 
       const finalResponse = await ai.models.generateContent({
-      model: MODEL_NAME,
-      contents: [
-        ...contents,
-        {
-          role: "user",
-          parts: [{ text: `Susun hasil akhir diagnosa dalam format JSON sesuai skema. Gunakan bahasa: ${bahasa}.` }]
+        model: MODEL_NAME,
+        contents: [
+          ...contents,
+          {
+            role: "user",
+            parts: [{ text: `Susun hasil akhir diagnosa dalam format JSON sesuai skema. Gunakan bahasa: ${bahasa}.` }]
+          }
+        ],
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              hasil_deteksi: {
+                type: Type.OBJECT,
+                properties: {
+                  nama_opt: { type: Type.STRING },
+                  opt_id: {
+                    type: Type.STRING,
+                    enum: ["sehat", "blast", "hawar_daun_bakteri", "bercak_coklat", "tungro", "wereng_coklat", "penggerek_batang", "keong_mas", "tidak_dikenali"]
+                  },
+                  kategori: {
+                    type: Type.STRING,
+                    enum: ["penyakit_jamur", "penyakit_bakteri", "penyakit_virus", "hama", "sehat", "tidak_dikenali"]
+                  },
+                  tingkat_keyakinan: { type: Type.NUMBER },
+                  status_keyakinan: { type: Type.STRING, enum: ["tinggi", "sedang", "rendah"] },
+                  perlu_foto_ulang: { type: Type.BOOLEAN },
+                  pesan_foto_ulang: { type: Type.STRING, nullable: true },
+                  rujuk_penyuluh: { type: Type.BOOLEAN },
+                  alasan_rujukan: { type: Type.STRING, nullable: true }
+                },
+                required: ["nama_opt", "opt_id", "kategori", "tingkat_keyakinan", "status_keyakinan", "perlu_foto_ulang", "rujuk_penyuluh"]
+              },
+              analisis_cuaca: {
+                type: Type.OBJECT,
+                nullable: true,
+                properties: {
+                  lokasi: { type: Type.STRING },
+                  kondisi: { type: Type.STRING },
+                  suhu_celcius: { type: Type.NUMBER },
+                  kelembapan_persen: { type: Type.NUMBER },
+                  curah_hujan_mm: { type: Type.NUMBER, nullable: true },
+                  sumber: { type: Type.STRING },
+                  diperbarui_pada: { type: Type.STRING },
+                  dampak_ke_tanaman: { type: Type.STRING }
+                },
+                required: ["lokasi", "kondisi", "suhu_celcius", "kelembapan_persen", "curah_hujan_mm", "sumber", "diperbarui_pada", "dampak_ke_tanaman"]
+              },
+              rekomendasi_pht: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
+              },
+              saran_jadwal_baru: {
+                type: Type.OBJECT,
+                nullable: true,
+                properties: {
+                  judul_tugas: { type: Type.STRING },
+                  tanggal_disarankan: {
+                    type: Type.STRING,
+                    description: "Tanggal format YYYY-MM-DD"
+                  },
+                  prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] }
+                },
+                required: ["judul_tugas", "tanggal_disarankan", "prioritas"]
+              }
+            },
+            required: ["hasil_deteksi", "analisis_cuaca", "rekomendasi_pht", "saran_jadwal_baru"]
+          }
         }
-      ],
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            hasil_deteksi: {
-              type: Type.OBJECT,
-              properties: {
-                nama_opt: { type: Type.STRING },
-                opt_id: {
-                  type: Type.STRING,
-                  enum: ["sehat", "blast", "hawar_daun_bakteri", "bercak_coklat", "tungro", "wereng_coklat", "penggerek_batang", "keong_mas", "tidak_dikenali"]
-                },
-                kategori: {
-                  type: Type.STRING,
-                  enum: ["penyakit_jamur", "penyakit_bakteri", "penyakit_virus", "hama", "sehat", "tidak_dikenali"]
-                },
-                tingkat_keyakinan: { type: Type.NUMBER },
-                status_keyakinan: { type: Type.STRING, enum: ["tinggi", "sedang", "rendah"] },
-                perlu_foto_ulang: { type: Type.BOOLEAN },
-                pesan_foto_ulang: { type: Type.STRING, nullable: true },
-                rujuk_penyuluh: { type: Type.BOOLEAN },
-                alasan_rujukan: { type: Type.STRING, nullable: true }
-              },
-              required: ["nama_opt", "opt_id", "kategori", "tingkat_keyakinan", "status_keyakinan", "perlu_foto_ulang", "rujuk_penyuluh"]
-            },
-            analisis_cuaca: {
-              type: Type.OBJECT,
-              nullable: true,
-              properties: {
-                lokasi: { type: Type.STRING },
-                kondisi: { type: Type.STRING },
-                suhu_celcius: { type: Type.NUMBER },
-                kelembapan_persen: { type: Type.NUMBER },
-                curah_hujan_mm: { type: Type.NUMBER, nullable: true },
-                sumber: { type: Type.STRING },
-                diperbarui_pada: { type: Type.STRING },
-                dampak_ke_tanaman: { type: Type.STRING }
-              },
-              required: ["lokasi", "kondisi", "suhu_celcius", "kelembapan_persen", "curah_hujan_mm", "sumber", "diperbarui_pada", "dampak_ke_tanaman"]
-            },
-            rekomendasi_pht: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING }
-            },
-            saran_jadwal_baru: {
-              type: Type.OBJECT,
-              nullable: true,
-              properties: {
-                judul_tugas: { type: Type.STRING },
-                tanggal_disarankan: {
-                  type: Type.STRING,
-                  description: "Tanggal format YYYY-MM-DD"
-                },
-                prioritas: { type: Type.STRING, enum: ["rendah", "sedang", "tinggi"] }
-              },
-              required: ["judul_tugas", "tanggal_disarankan", "prioritas"]
-            }
-          },
-          required: ["hasil_deteksi", "analisis_cuaca", "rekomendasi_pht", "saran_jadwal_baru"]
-        }
-      }
-    });
+      });
 
       return safeParseJsonObject(finalResponse.text, "Gemini diagnosa");
     };
-
-    const diagnosaJsonInstruction = `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
-{
-  "hasil_deteksi": {
-    "nama_opt": "string",
-    "opt_id": "sehat|blast|hawar_daun_bakteri|bercak_coklat|tungro|wereng_coklat|penggerek_batang|keong_mas|tidak_dikenali",
-    "kategori": "penyakit_jamur|penyakit_bakteri|penyakit_virus|hama|sehat|tidak_dikenali",
-    "tingkat_keyakinan": 0.0,
-    "status_keyakinan": "tinggi|sedang|rendah",
-    "perlu_foto_ulang": false,
-    "pesan_foto_ulang": null,
-    "rujuk_penyuluh": false,
-    "alasan_rujukan": null
-  },
-  "analisis_cuaca": {
-    "lokasi": "string",
-    "kondisi": "string",
-    "suhu_celcius": 28,
-    "kelembapan_persen": 80,
-    "curah_hujan_mm": null,
-    "sumber": "BMKG",
-    "diperbarui_pada": "ISO string",
-    "dampak_ke_tanaman": "string"
-  },
-  "rekomendasi_pht": ["langkah 1", "langkah 2"],
-  "saran_jadwal_baru": {
-    "judul_tugas": "string",
-    "tanggal_disarankan": "${getTodayJakarta()}",
-    "prioritas": "rendah|sedang|tinggi"
-  }
-}
-Jika cuaca tidak tersedia, set analisis_cuaca menjadi null. Jangan pernah menyebut dosis pestisida kimia.`;
 
     const runDiagnosaGroq = async () => {
       return runGroqAgentLoop({
@@ -1066,17 +1083,10 @@ Jika cuaca tidak tersedia, set analisis_cuaca menjadi null. Jangan pernah menyeb
       });
     };
 
-    const runDiagnosaOpenRouter = async () => {
-      return runGroqAgentLoop({
-        apiUrl: OPENROUTER_API_URL,
-        apiKey: OPENROUTER_API_KEY,
-        extraHeaders: OPENROUTER_HEADERS,
-        providerLabel: "OpenRouter",
-        model: OPENROUTER_MODEL,
+    const runDiagnosaAbacus = async () => {
+      return runAbacusJson({
         prompt: promptSistem,
         imageDataUrl,
-        executeTool: (name, args) =>
-          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
         finalJsonInstruction: diagnosaJsonInstruction
       });
     };
@@ -1084,14 +1094,14 @@ Jika cuaca tidak tersedia, set analisis_cuaca menjadi null. Jangan pernah menyeb
     const { result: parsedData, providerUsed } = await runWithProviderFallback({
       runGemini: runDiagnosaGemini,
       runGroq: runDiagnosaGroq,
-      runOpenRouter: runDiagnosaOpenRouter,
+      runAbacus: runDiagnosaAbacus,
       jejakTool,
       bahasa,
       groqModelLabel: GROQ_VISION_MODEL
     });
 
     const visionDurationMs = Date.now() - startVision;
-    const detectedName = parsedData?.hasil_deteksi?.nama_opt || "Tanaman";
+    const detectedName = parsedData?.hasil_deteksi?.nama_opt || "Tanaman Padi";
     const detectedConf =
       typeof parsedData?.hasil_deteksi?.tingkat_keyakinan === "number"
         ? Math.round(parsedData.hasil_deteksi.tingkat_keyakinan * 100)
@@ -1105,10 +1115,10 @@ Jika cuaca tidak tersedia, set analisis_cuaca menjadi null. Jangan pernah menyeb
       ringkasan: detectedConf !== null
         ? `${detectedName} (keyakinan ${detectedConf}%)`
         : detectedName,
-      sumber: providerUsed === "groq"
-        ? `Groq Vision (${GROQ_VISION_MODEL})`
-        : providerUsed === "openrouter"
-          ? `OpenRouter Vision (${OPENROUTER_MODEL})`
+      sumber: providerUsed === "abacus"
+        ? `Abacus.AI (${ABACUS_MODEL})`
+        : providerUsed === "groq"
+          ? `Groq Vision (${GROQ_VISION_MODEL})`
           : `Gemini Vision (${MODEL_NAME})`
     });
 
@@ -1240,8 +1250,28 @@ ATURAN WAJIB:
 5. Jika menyarankan jadwal baru, tambahkan item bertipe 'buat_jadwal' pada 'aksi_disarankan'. Jika menyarankan memindahkan tanggal jadwal eksisting (yang punya jadwal_id dari 'ambil_jadwal_lahan'), tambahkan item bertipe 'ubah_jadwal' pada 'aksi_disarankan' dengan jadwal_id, tanggal_lama, tanggal_baru (YYYY-MM-DD), aktivitas, prioritas, dan alasan. Kamu boleh mengusulkan lebih dari 1 aksi jika memang diperlukan. Jika tidak perlu perubahan jadwal, kosongkan array 'aksi_disarankan' ([]).
 6. JANGAN PERNAH menyebut dosis pestisida/bahan kimia.
 7. Untuk pertanyaan tentang penyakit, hama, pemupukan, fase tanam, atau budidaya padi Kuningan, panggil tool 'cari_pengetahuan' terlebih dahulu agar jawaban merujuk pada basis pengetahuan PHT (sebutkan sumber singkatnya jika relevan).`;
-8. FORMAT JAWABAN WAJIB RAPI: Gunakan baris baru (\n\n) untuk memisahkan paragraf, gunakan poin bernomor atau bullet (- ) untuk setiap langkah/topik, dan cetak tebal (**...**) judul sub-topik penting. Jangan menggabungkan seluruh jawaban dalam satu paragraf panjang.`;
 
+    const chatJsonInstruction = `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
+{
+  "balasan": {
+    "teks": "jawaban praktis dan ramah untuk petani",
+    "tingkat_keyakinan": 0.9,
+    "rujuk_penyuluh": false,
+    "aksi_disarankan": [
+      {
+        "tipe": "buat_jadwal",
+        "data": {
+          "tanggal": "YYYY-MM-DD",
+          "aktivitas": "judul kegiatan",
+          "jenis_aktivitas": "tanam|pemupukan|penyemprotan|pengairan|penyiangan|pemantauan|panen|lainnya",
+          "prioritas": "rendah|sedang|tinggi",
+          "alasan": "alasan singkat"
+        }
+      }
+    ]
+  }
+}
+Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (UUID dari ambil_jadwal_lahan), tanggal_lama, tanggal_baru, aktivitas, prioritas, alasan. Jika tidak perlu perubahan jadwal, isi "aksi_disarankan": []. Jangan pernah menyebut dosis pestisida kimia.`;
 
     const authorizationHeader = req.get("Authorization");
     const userParts = [{ text: promptChat }];
@@ -1257,7 +1287,11 @@ ATURAN WAJIB:
         status: "ok",
         durasi_ms: Date.now() - tImg,
         ringkasan: bahasa === "en" ? "Loaded farmer's photo for visual context" : "Memuat foto tanaman petani untuk analisis visual",
-        sumber: AI_PROVIDER === "groq" ? `Groq Vision (${GROQ_VISION_MODEL})` : `Gemini Vision (${MODEL_NAME})`
+        sumber: AI_PROVIDER === "abacus"
+          ? `Abacus.AI (${ABACUS_MODEL})`
+          : AI_PROVIDER === "groq"
+            ? `Groq Vision (${GROQ_VISION_MODEL})`
+            : `Gemini Vision (${MODEL_NAME})`
       });
     }
 
@@ -1352,28 +1386,6 @@ ATURAN WAJIB:
       return safeParseJsonObject(finalChat.text, "Gemini chat");
     };
 
-    const chatJsonInstruction = `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
-{
-  "balasan": {
-    "teks": "jawaban praktis dan ramah untuk petani",
-    "tingkat_keyakinan": 0.9,
-    "rujuk_penyuluh": false,
-    "aksi_disarankan": [
-      {
-        "tipe": "buat_jadwal",
-        "data": {
-          "tanggal": "YYYY-MM-DD",
-          "aktivitas": "judul kegiatan",
-          "jenis_aktivitas": "tanam|pemupukan|penyemprotan|pengairan|penyiangan|pemantauan|panen|lainnya",
-          "prioritas": "rendah|sedang|tinggi",
-          "alasan": "alasan singkat"
-        }
-      }
-    ]
-  }
-}
-Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (UUID dari ambil_jadwal_lahan), tanggal_lama, tanggal_baru, aktivitas, prioritas, alasan. Jika tidak perlu perubahan jadwal, isi "aksi_disarankan": []. Jangan pernah menyebut dosis pestisida kimia.`;
-
     const groqChatModel = chatImageDataUrl ? GROQ_VISION_MODEL : GROQ_MODEL;
     const runChatGroq = async () => {
       return runGroqAgentLoop({
@@ -1387,17 +1399,10 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
       });
     };
 
-    const runChatOpenRouter = async () => {
-      return runGroqAgentLoop({
-        apiUrl: OPENROUTER_API_URL,
-        apiKey: OPENROUTER_API_KEY,
-        extraHeaders: OPENROUTER_HEADERS,
-        providerLabel: "OpenRouter",
-        model: OPENROUTER_MODEL,
+    const runChatAbacus = async () => {
+      return runAbacusJson({
         prompt: promptChat,
         imageDataUrl: chatImageDataUrl,
-        executeTool: (name, args) =>
-          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
         finalJsonInstruction: chatJsonInstruction
       });
     };
@@ -1405,7 +1410,7 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
     const { result: parsedChat, providerUsed } = await runWithProviderFallback({
       runGemini: runChatGemini,
       runGroq: runChatGroq,
-      runOpenRouter: runChatOpenRouter,
+      runAbacus: runChatAbacus,
       jejakTool,
       bahasa,
       groqModelLabel: groqChatModel,
@@ -1414,10 +1419,10 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
 
     if (chatImageDataUrl && jejakTool[0]?.tool === "deteksi_gambar") {
       jejakTool[0].sumber =
-        providerUsed === "groq"
-          ? `Groq Vision (${GROQ_VISION_MODEL})`
-          : providerUsed === "openrouter"
-            ? `OpenRouter Vision (${OPENROUTER_MODEL})`
+        providerUsed === "abacus"
+          ? `Abacus.AI (${ABACUS_MODEL})`
+          : providerUsed === "groq"
+            ? `Groq Vision (${GROQ_VISION_MODEL})`
             : `Gemini Vision (${MODEL_NAME})`;
     }
 
@@ -1429,13 +1434,13 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
         durasi_ms: Date.now() - chatStartedAt,
         ringkasan:
           bahasa === "en"
-            ? `Evaluated ${konteks_lahan.varietas || "crop"} (${konteks_lahan.fase_tanam || "-"}) context — answered directly without external tool calls`
-            : `Mengevaluasi konteks ${konteks_lahan.varietas || "tanaman"} (${konteks_lahan.fase_tanam || "-"}) — dijawab langsung tanpa panggilan tool eksternal`,
+            ? `Evaluated ${konteks_lahan.varietas || "rice"} (${konteks_lahan.fase_tanam || "-"}) context — answered directly without external tool calls`
+            : `Mengevaluasi konteks ${konteks_lahan.varietas || "padi"} (${konteks_lahan.fase_tanam || "-"}) — dijawab langsung tanpa panggilan tool eksternal`,
         sumber:
-          providerUsed === "groq"
-            ? `Groq (${groqChatModel})`
-            : providerUsed === "openrouter"
-              ? `OpenRouter (${OPENROUTER_MODEL})`
+          providerUsed === "abacus"
+            ? `Abacus.AI (${ABACUS_MODEL})`
+            : providerUsed === "groq"
+              ? `Groq (${groqChatModel})`
               : `Gemini (${MODEL_NAME})`
       });
     }
@@ -1471,15 +1476,13 @@ app.get("/health", (req, res) => {
     groqFallbackEnabled: Boolean(GROQ_API_KEY),
     groqModel: GROQ_MODEL,
     groqVisionModel: GROQ_VISION_MODEL,
-    openrouterFallbackEnabled: Boolean(OPENROUTER_API_KEY),
-    openrouterModel: OPENROUTER_MODEL
+    abacusFallbackEnabled: Boolean(ABACUS_API_KEY),
+    abacusModel: ABACUS_MODEL
   });
 });
 
 // ==========================================
 // 6. ENDPOINT 3: POST /agent/optimasi-jadwal (Proactive Agent)
-// Mengamati jadwal lahan, prakiraan BMKG 3 hari, riwayat, & RAG PHT,
-// lalu menyusun rencana reschedule (ubah_jadwal) & aksi proaktif (buat_jadwal).
 // ==========================================
 app.post("/agent/optimasi-jadwal", requireAgentAccess, async (req, res) => {
   const jejakTool = [];
@@ -1557,6 +1560,25 @@ ATURAN PERENCANAAN:
 - Jika kelembapan >= 85%, ada riwayat penyakit aktif, atau belum ada jadwal pemantauan dalam 3 hari ke depan, USULKAN aksi 'buat_jadwal' proaktif (misal pemantauan gejala jamur/drainase) pada tanggal >= ${today}.
 - Jika tidak ada konflik jadwal, tetap tulis ringkasan yang jelas dan jujur berdasarkan data BMKG & jadwal nyata, serta usulkan maksimal 1-2 aksi proaktif yang paling bermanfaat (atau kosongkan jika sudah optimal).
 - JANGAN mengarang jadwal_id atau data cuaca. JANGAN pernah menyebut dosis pestisida kimia.`;
+
+    const optimasiJsonInstruction = `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
+{
+  "ringkasan": "ringkasan kondisi cuaca BMKG & audit jadwal",
+  "konflik_terdeteksi": ["konflik 1"],
+  "aksi_disarankan": [
+    {
+      "tipe": "buat_jadwal",
+      "data": {
+        "tanggal": "${today}",
+        "aktivitas": "judul tugas",
+        "jenis_aktivitas": "pemantauan",
+        "prioritas": "tinggi",
+        "alasan": "alasan singkat"
+      }
+    }
+  ]
+}
+Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (UUID dari ambil_jadwal_lahan), tanggal_lama, tanggal_baru (>= ${today}), aktivitas, prioritas, alasan. Pastikan semua tanggal berformat YYYY-MM-DD dan >= ${today}.`;
 
     const authorizationHeader = req.get("Authorization");
 
@@ -1651,25 +1673,6 @@ ATURAN PERENCANAAN:
       return safeParseJsonObject(finalPlan.text, "Gemini optimasi");
     };
 
-    const optimasiJsonInstruction = `Berikan HANYA objek JSON murni (tanpa teks tambahan) berbahasa ${bahasa} dengan struktur tepat berikut:
-{
-  "ringkasan": "ringkasan kondisi cuaca BMKG & audit jadwal",
-  "konflik_terdeteksi": ["konflik 1"],
-  "aksi_disarankan": [
-    {
-      "tipe": "buat_jadwal",
-      "data": {
-        "tanggal": "${today}",
-        "aktivitas": "judul tugas",
-        "jenis_aktivitas": "pemantauan",
-        "prioritas": "tinggi",
-        "alasan": "alasan singkat"
-      }
-    }
-  ]
-}
-Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (UUID dari ambil_jadwal_lahan), tanggal_lama, tanggal_baru (>= ${today}), aktivitas, prioritas, alasan. Pastikan semua tanggal berformat YYYY-MM-DD dan >= ${today}.`;
-
     const runOptimasiGroq = async () => {
       return runGroqAgentLoop({
         apiKey: GROQ_API_KEY,
@@ -1682,17 +1685,9 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
       });
     };
 
-    const runOptimasiOpenRouter = async () => {
-      return runGroqAgentLoop({
-        apiUrl: OPENROUTER_API_URL,
-        apiKey: OPENROUTER_API_KEY,
-        extraHeaders: OPENROUTER_HEADERS,
-        providerLabel: "OpenRouter",
-        model: OPENROUTER_MODEL,
+    const runOptimasiAbacus = async () => {
+      return runAbacusJson({
         prompt: promptOptimasi,
-        maxIterations: 4,
-        executeTool: (name, args) =>
-          dispatchAgentTool(name, args, authorizationHeader, jejakTool, bahasa),
         finalJsonInstruction: optimasiJsonInstruction
       });
     };
@@ -1700,7 +1695,7 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
     const { result: parsed, providerUsed } = await runWithProviderFallback({
       runGemini: runOptimasiGemini,
       runGroq: runOptimasiGroq,
-      runOpenRouter: runOptimasiOpenRouter,
+      runAbacus: runOptimasiAbacus,
       jejakTool,
       bahasa,
       groqModelLabel: GROQ_MODEL
@@ -1714,10 +1709,10 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
         durasi_ms: Date.now() - startedAt,
         ringkasan: "Evaluasi jadwal & kondisi lahan selesai",
         sumber:
-          providerUsed === "groq"
-            ? `Groq (${GROQ_MODEL})`
-            : providerUsed === "openrouter"
-              ? `OpenRouter (${OPENROUTER_MODEL})`
+          providerUsed === "abacus"
+            ? `Abacus.AI (${ABACUS_MODEL})`
+            : providerUsed === "groq"
+              ? `Groq (${GROQ_MODEL})`
               : `Gemini (${MODEL_NAME})`
       });
     }
@@ -1743,5 +1738,5 @@ Untuk memindahkan jadwal eksisting gunakan tipe "ubah_jadwal" dengan jadwal_id (
 });
 
 app.listen(PORT, () => {
-  console.log(`AI Agent GoTani berjalan di http://localhost:${PORT} [mode: ${AGENT_MODE}]`);
+  console.log(`AI Agent GoTani berjalan di http://localhost:${PORT} [mode: ${AGENT_MODE}, provider: ${AI_PROVIDER}]`);
 });
