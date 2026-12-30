@@ -528,7 +528,7 @@ interface GoTaniContextValue extends GoTaniState {
     id: string,
     newDate: string,
     reason?: string | null
-  ) => void;
+  ) => Promise<boolean>;
   toggleScheduleStatus: (id: string) => AgendaStatus | null;
   deleteSchedule: (id: string) => void;
   markNotifRead: (id: string) => void;
@@ -1308,14 +1308,27 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const rescheduleSchedule = (
+  const rescheduleSchedule = async (
     id: string,
     newDate: string,
     reason?: string | null
-  ) => {
+  ): Promise<boolean> => {
     const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(newDate)
       ? newDate
       : getJakartaTodayIso();
+
+    if (apiMode === "live" && isUuid(id)) {
+      try {
+        await updateJadwal(id, {
+          tanggal: safeDate,
+          catatan: reason ? `Digeser oleh Agen AI: ${reason}` : undefined,
+        });
+      } catch (err) {
+        console.error("[rescheduleSchedule] Gagal update jadwal:", err);
+        return false;
+      }
+    }
+
     setState((prev) => ({
       ...prev,
       schedules: prev.schedules.map((s) =>
@@ -1332,13 +1345,7 @@ export function GoTaniProvider({ children }: { children: React.ReactNode }) {
           : s
       ),
     }));
-
-    if (apiMode === "live" && isUuid(id)) {
-      void updateJadwal(id, {
-        tanggal: safeDate,
-        catatan: reason ? `Digeser oleh Agen AI: ${reason}` : undefined,
-      }).catch(() => {});
-    }
+    return true;
   };
 
   const toggleScheduleStatus = (id: string): AgendaStatus | null => {
